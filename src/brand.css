@@ -1,0 +1,213 @@
+/* SoCane's original circular mark sets the geometry and colour of the workspace. */
+:root {
+  --brand-forest: #215831;
+  --brand-cane: #a5d65d;
+  --brand-cream: #f7f9f5;
+  --green: var(--brand-forest);
+}
+.socane-logo {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 64px;
+  height: 64px;
+}
+.socane-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.app {
+  --sidebar-width: 246px;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+}
+.app.collapsed {
+  --sidebar-width: 82px;
+}
+.sidebar {
+  color: var(--text);
+  width: var(--sidebar-width);
+  --surface: #215831;
+  --text: #fff;
+  --muted: #c4d7c5;
+  --border: #ffffff24;
+  --soft: #ffffff0b;
+  --green: #c7e7a1;
+  background: #215831;
+  padding-top: 20px;
+}
+.brand {
+  gap: 0;
+  padding: 0 0 16px;
+}
+.sidebar-logo {
+  width: 76px;
+  height: 76px;
+  margin-left: -6px;
+}
+.brand strong {
+  color: #fff;
+  font-size: 22px;
+  font-weight: 600;
+}
+.brand-dot {
+  color: #a5d65d;
+}
+.brand small {
+  color: #c4d7c5;
+  font-size: 6.5px;
+  letter-spacing: 1.15px;
+  max-width: 140px;
+  line-height: 1.8;
+}
+.company {
+  background: #ffffff05;
+  border-radius: 10px;
+  margin-bottom: 22px;
+}
+.company-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 32px;
+  padding: 0;
+  background: #ffffff0c;
+  border-color: #ffffff20;
+}
+.company-status {
+  width: 8px;
+  height: 8px;
+  background: #a5d65d;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px #a5d65d15;
+}
+.company b {
+  color: #fff;
+}
+.sidebar nav a {
+  color: #d3e1d3;
+  border-radius: 9px;
+}
+.sidebar nav a.active {
+  background: #a5d65d;
+  color: #15351e;
+}
+.sidebar nav a.active svg {
+  stroke-width: 1.8;
+}
+.sidebar nav a:hover:not(.active) {
+  color: #fff;
+  background: #ffffff10;
+}
+.sidebar nav .phase-dot {
+  color: #a5d65d;
+}
+.sidebar .sidebar-toggle {
+  color: #d3e1d3;
+}
+.sidebar .mobile-close {
+  color: #fff;
+}
+.header-logo {
+  width: 48px;
+  height: 48px;
+  margin-left: 1px;
+}
+.footer-logo {
+  width: 29px;
+  height: 29px;
+  margin: -9px -4px -9px -6px;
+}
+.auth .auth-logo {
+  display: block;
+  width: 176px;
+  height: 176px;
+  margin: -22px auto 0;
+}
+.auth > .eyebrow,
+.auth > h1,
+.auth > p {
+  text-align: center;
+}
+.planned-logo {
+  width: 100px;
+  height: 100px;
+  margin: -16px 0 -12px -15px;
+}
+.featured {
+  background: var(--brand-forest);
+  border-color: var(--brand-forest);
+}
+.featured strong,
+.cash strong,
+.metric strong {
+  font-variant-numeric: tabular-nums;
+}
+.app.collapsed .sidebar {
+  width: 82px;
+  padding-left: 9px;
+  padding-right: 9px;
+}
+.app.collapsed .brand {
+  padding: 0 0 20px;
+}
+.app.collapsed .sidebar-logo {
+  width: 64px;
+  height: 64px;
+  margin-left: 0;
+}
+.app.collapsed .company {
+  padding: 7px 15px;
+}
+.app.collapsed .sidebar-toggle {
+  padding: 12px;
+}
+[data-theme="dark"] {
+  --green: #b0db78;
+}
+@media (max-width: 1200px) and (min-width: 701px) {
+  .app {
+    --sidebar-width: 218px;
+  }
+  .sidebar-logo {
+    width: 66px;
+    height: 66px;
+  }
+  .brand strong {
+    font-size: 21px;
+  }
+  .brand small {
+    font-size: 6px;
+    max-width: 115px;
+  }
+}
+@media (max-width: 700px) {
+  .sidebar,
+  .app.collapsed .sidebar {
+    width: 246px;
+    padding: 20px 17px;
+  }
+  .app.collapsed .sidebar-logo {
+    width: 76px;
+    height: 76px;
+    margin-left: -6px;
+  }
+  .app.collapsed .brand {
+    padding: 0 0 16px;
+  }
+  .app.collapsed .company {
+    padding: 12px 10px;
+  }
+  .header-logo {
+    display: none;
+  }
+  .mobile-close {
+    margin-left: 0;
+  }
+  .brand small {
+    max-width: 130px;
+  }
+  .brand strong {
+    font-size: 21px;
+  }
+}

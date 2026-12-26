@@ -1,0 +1,12 @@
+# CaneFlow persistent development instructions
+
+- Scope: independent SoCane business management application. User reviewed Phase 1 and authorized continued work on Phase 2; integrate the supplied SoCane logo throughout the design.
+- Never commit credentials or actual company data. Keep fixtures synthetic and visibly labelled.
+- Financial integrity first: exact decimals, balanced journals, immutable posted records, controlled reversals, idempotency, period locks and server-side checks.
+- Company scope and role permissions belong in PostgreSQL RLS and command functions. Never rely on hidden UI controls or user-editable metadata.
+- Never invent Ghana tax, PAYE or SSNIT rates. Verify current official rules and effective dates before implementing calculations.
+- Use React/Vite/TypeScript, Tailwind/shadcn primitives, Supabase and Recharts. No paid dependency without approval.
+- Use the supplied original logo at public/brand/socane-logo.png. Primary forest green sampled from its artwork is #215831; cane green #A5D65D, cream surfaces, accessible responsive layouts, restrained motion, light/dark modes and Inter. Preserve the logo artwork.
+- Do not imply planned modules work. Public demo and authenticated business workspace must stay separate.
+- Run build, Vitest and relevant Playwright checks; add database tests before financial posting. Record actual results and limitations in docs.
+- Static PWA caches must never hold authenticated company responses. GitHub Pages is frontend only.
