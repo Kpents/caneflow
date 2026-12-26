@@ -10,3 +10,4 @@
 - Do not imply planned modules work. Public demo and authenticated business workspace must stay separate.
 - Run build, Vitest and relevant Playwright checks; add database tests before financial posting. Record actual results and limitations in docs.
 - Static PWA caches must never hold authenticated company responses. GitHub Pages is frontend only.
+- Source repository is https://github.com/Kpents/caneflow; public Pages URL is https://kpents.github.io/caneflow/. The user explicitly approved public hosting. Main deploys through checks in .github/workflows/pages.yml; focused branches and pull requests are the default for subsequent changes.

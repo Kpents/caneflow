@@ -2,6 +2,8 @@
 
 Business management by SoCane. Branded application shell and Phase 2 accounting foundation with explicitly synthetic demonstration data.
 
+[Live demo](https://kpents.github.io/caneflow/) · [GitHub repository](https://github.com/Kpents/caneflow) · [Hosting and development workflow](docs/11-github-hosting.md)
+
 ```sh
 npm ci
 npm run dev
@@ -21,4 +23,4 @@ Start with [research](docs/01-research-and-parity.md), [requirements](docs/02-pr
 
 The supplied SoCane logo now anchors the app design. Try **Accounting** for the starter chart, exact journal entry, reversals, ledger, trial balance and fiscal period sandbox. Changes are in memory only and reset when leaving that page. The overview dashboard remains independently illustrated.
 
-Read the [Phase 2 implementation](docs/09-phase-2-accounting.md), [brand guidelines](docs/brand-guidelines.md) and [current validation](docs/10-current-validation.md). Database integrity tests execute the actual migration in local PostgreSQL through PGlite. No hosted migration has been applied; a dedicated CaneFlow backend and GitHub deployment are still outstanding. No real financial data, live company posting, statutory calculations or paid services are included.
+Read the [Phase 2 implementation](docs/09-phase-2-accounting.md), [brand guidelines](docs/brand-guidelines.md) and [current validation](docs/10-current-validation.md). Database integrity tests execute the actual migration in local PostgreSQL through PGlite. No hosted migration has been applied; a dedicated CaneFlow backend is still outstanding. No real financial data, live company posting, statutory calculations or paid services are included.
