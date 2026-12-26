@@ -59,12 +59,20 @@ test("login clearly distinguishes demo from business access", async ({
 }) => {
   await page.goto("/#/workspace");
   await expect(
-    page.getByText("Supabase setup required", { exact: true }),
+    page.getByRole("heading", { name: "Welcome back", exact: true }),
   ).toBeVisible();
+  if (await page.getByText("Supabase setup required", { exact: true }).count())
+    await expect(
+      page.getByText("Supabase setup required", { exact: true }),
+    ).toBeVisible();
+  else
+    await expect(
+      page.getByRole("textbox", { name: "Email", exact: true }),
+    ).toBeVisible();
   await expect(page.getByText("DEMO WORKSPACE", { exact: true })).toHaveCount(
     0,
   );
-  await page.getByRole("link", { name: "Explore the demo" }).click();
+  await page.getByRole("link", { name: /Explore.*demo/i }).click();
   await expect(
     page.getByRole("heading", { name: "Business overview" }),
   ).toBeVisible();

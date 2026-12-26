@@ -21,6 +21,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
+import type { AccountingConnection } from "./api";
+import { AccountingSetup } from "./AccountingSetup";
+import { csvText } from "../../lib/csv";
 import {
   createDemoLedger,
   decimal,
@@ -64,8 +67,48 @@ const newDraft = (): JournalDraft => ({
   lines: [blankLine(), blankLine()],
 });
 
-export default function Accounting() {
-  const [state, setState] = useState(createDemoLedger);
+export default function Accounting({
+  connection,
+}: {
+  connection?: AccountingConnection;
+}) {
+  const [state, setState] = useState(() =>
+    connection
+      ? { accounts: [], journals: [], periods: [], audit: [] }
+      : createDemoLedger(),
+  );
+  const [loading, setLoading] = useState(!!connection);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const today = connection
+    ? new Date().toISOString().slice(0, 10)
+    : "2026-12-24";
+  useEffect(() => {
+    if (!connection) return;
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    connection
+      .read()
+      .then((snapshot) => {
+        if (active) {
+          setState(snapshot);
+          setAccountId(snapshot.accounts[0]?.id ?? "");
+          setLoading(false);
+        }
+      })
+      .catch((e) => {
+        if (active) {
+          setLoadError(
+            e instanceof Error ? e.message : "Could not load accounting.",
+          );
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [connection]);
   const [tab, setTab] = useState<Tab>("Chart of accounts");
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("All types");
@@ -73,12 +116,21 @@ export default function Accounting() {
   const [draft, setDraft] = useState<JournalDraft | null>(null);
   const [selected, setSelected] = useState<Journal | null>(null);
   const [reverse, setReverse] = useState<Journal | null>(null);
+  const [reversalKey, setReversalKey] = useState(() => crypto.randomUUID());
+  const refreshSequence = useRef(0);
   const [reason, setReason] = useState("");
-  const [reversalDate, setReversalDate] = useState("2026-12-24");
+  const [reversalDate, setReversalDate] = useState(today);
   const [periodAction, setPeriodAction] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [range, setRange] = useState({ from: "2026-12-01", to: "2026-12-31" });
+  const [range, setRange] = useState({
+    from: today.slice(0, 7) + "-01",
+    to: connection ? today : "2026-12-31",
+  });
+  const currentPeriod = state.periods.find(
+    (p) => p.start <= today && p.end >= today,
+  );
+  const canReopen = !connection || connection.company.role === "administrator";
   const balances = useMemo(
     () => trialBalance(state, undefined, range.to),
     [state, range],
@@ -129,22 +181,39 @@ export default function Accounting() {
   const opening =
     ledger.filter((l) => l.date < range.from).at(-1)?.running ?? 0n;
   const visibleLedger = ledger.filter((l) => l.date >= range.from);
-  function attempt(action: () => void) {
+  async function attempt(action: () => void | Promise<void>) {
+    if (busy) return;
     setError("");
+    setBusy(true);
     try {
-      action();
+      await action();
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not complete the action.",
       );
+    } finally {
+      setBusy(false);
     }
+  }
+  async function refreshRecords() {
+    if (!connection) return;
+    const request = ++refreshSequence.current;
+    const snapshot = await connection.read();
+    if (request === refreshSequence.current) setState(snapshot);
   }
   function submit(e: FormEvent) {
     e.preventDefault();
-    attempt(() => {
+    void attempt(async () => {
       if (!draft) return;
-      setState(postDemo(state, draft));
-      setMessage(`Posted ${draft.reference} in the synthetic sandbox.`);
+      if (connection) {
+        await connection.post(draft);
+        await refreshRecords();
+      } else setState(postDemo(state, draft));
+      setMessage(
+        connection
+          ? `Saved ${draft.reference} to the development ledger.`
+          : `Posted ${draft.reference} in the synthetic sandbox.`,
+      );
       setDraft(null);
       setTab("Journals");
     });
@@ -159,6 +228,10 @@ export default function Accounting() {
     });
   }
   function closeDialog() {
+    if (busy) return;
+    dismissDialog();
+  }
+  function dismissDialog() {
     setDraft(null);
     setSelected(null);
     setReverse(null);
@@ -173,7 +246,7 @@ export default function Accounting() {
         .map((a) =>
           [
             a.code,
-            `"${a.name.replaceAll('"', '""')}"`,
+            csvText(a.name),
             a.type,
             decimal(a.debitBalance),
             decimal(a.creditBalance),
@@ -183,11 +256,15 @@ export default function Accounting() {
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "caneflow-synthetic-trial-balance.csv";
+    link.download = connection
+      ? "caneflow-development-trial-balance.csv"
+      : "caneflow-synthetic-trial-balance.csv";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     setMessage(
-      "Exported the synthetic trial balance for the selected date range.",
+      connection
+        ? "Exported the saved development trial balance."
+        : "Exported the synthetic trial balance for the selected date range.",
     );
   }
   let draftTotals = { debit: 0n, credit: 0n };
@@ -198,6 +275,22 @@ export default function Accounting() {
     validAmounts = false;
   }
   const dialog = !!(draft || selected || reverse || periodAction);
+  if (loading)
+    return (
+      <section className="panel planned" role="status">
+        Loading saved accounting records…
+      </section>
+    );
+  if (loadError)
+    return (
+      <section className="panel planned">
+        <h1>Accounting unavailable</h1>
+        <p role="alert">{loadError}</p>
+        <p>
+          Use Refresh access to reconnect. No cached business records are shown.
+        </p>
+      </section>
+    );
   return (
     <>
       <div className="page-heading">
@@ -208,22 +301,30 @@ export default function Accounting() {
         </div>
         <Button
           onClick={() => {
-            setDraft(newDraft());
+            setDraft({ ...newDraft(), date: today });
             setError("");
           }}
         >
           <Plus size={16} />
-          New demo journal
+          {connection ? "New journal" : "New demo journal"}
         </Button>
       </div>
       <div className="accounting-notice">
         <ShieldCheck size={19} />
         <div>
-          <b>Accounting sandbox</b>
+          <b>
+            {connection ? "Saved development ledger" : "Accounting sandbox"}
+          </b>
           <p>
-            Exact decimal amounts and balanced entries. Synthetic records only;
-            changes stay in memory and reset when you leave this page. No
-            company data is posted.
+            {connection ? (
+              "Changes are saved to your selected company in Supabase. Development data only; do not enter real business records."
+            ) : (
+              <>
+                Exact decimal amounts and balanced entries. Synthetic records
+                only; changes stay in memory and reset when you leave this page.
+                No company data is posted.
+              </>
+            )}
           </p>
         </div>
         <span>PHASE 2</span>
@@ -241,14 +342,18 @@ export default function Accounting() {
           <span>Chart of accounts</span>
           <b>
             {state.accounts.length}
-            <small> starter accounts</small>
+            <small>
+              {connection ? " company accounts" : " starter accounts"}
+            </small>
           </b>
         </div>
         <div>
           <span>Posted journals</span>
           <b>
             {state.journals.length}
-            <small> synthetic entries</small>
+            <small>
+              {connection ? " saved entries" : " synthetic entries"}
+            </small>
           </b>
         </div>
         <div>
@@ -260,16 +365,17 @@ export default function Accounting() {
         <div>
           <span>Current period</span>
           <b>
-            {state.periods.find((p) => p.id === "dec-2026")?.locked ? (
+            {currentPeriod?.locked ? (
               <>
                 <LockKeyhole size={15} /> Locked
               </>
             ) : (
               <>
-                <LockKeyholeOpen size={15} /> Open
+                <LockKeyholeOpen size={15} />{" "}
+                {currentPeriod ? "Open" : "Not configured"}
               </>
             )}
-            <small> December 2026</small>
+            <small>{currentPeriod ? " " + currentPeriod.name : ""}</small>
           </b>
         </div>
       </div>
@@ -320,6 +426,14 @@ export default function Accounting() {
         role="tabpanel"
         aria-labelledby={`tab-${tabs.indexOf(tab)}`}
       >
+        {connection && (
+          <AccountingSetup
+            key={tab}
+            connection={connection}
+            view={tab}
+            onSaved={refreshRecords}
+          />
+        )}
         <div className="panel-heading">
           <div>
             <h2>{tab}</h2>
@@ -327,10 +441,16 @@ export default function Accounting() {
               {tab === "Chart of accounts"
                 ? "Proposed SoCane chart · accountant review required"
                 : tab === "Fiscal periods"
-                  ? "Posting controls · demo administrator permissions"
+                  ? connection
+                    ? "Server-enforced posting controls · administrator approval to reopen"
+                    : "Posting controls · demo administrator permissions"
                   : tab === "Audit trail"
-                    ? "Append-only history of this sandbox session"
-                    : "Derived from posted sandbox journals · GHS, 4 decimal places"}
+                    ? connection
+                      ? "Latest 200 saved audit events"
+                      : "Append-only history of this sandbox session"
+                    : connection
+                      ? "Derived from saved posted journals · GHS, 4 decimal places"
+                      : "Derived from posted sandbox journals · GHS, 4 decimal places"}
             </p>
           </div>
           {tab === "Trial balance" && (
@@ -615,6 +735,7 @@ export default function Accounting() {
                     <td>
                       <Button
                         variant="outline"
+                        disabled={busy || (p.locked && !canReopen)}
                         onClick={() => {
                           setPeriodAction(p.id);
                           setReason("");
@@ -655,7 +776,11 @@ export default function Accounting() {
                         <b>{a.action}</b>
                       </td>
                       <td className="description-cell">{a.detail}</td>
-                      <td>Demo administrator</td>
+                      <td>
+                        {a.actor
+                          ? `User ${a.actor.slice(0, 8)}`
+                          : "Demo administrator"}
+                      </td>
                     </tr>
                   ))}
               </tbody>
@@ -669,8 +794,12 @@ export default function Accounting() {
         <p className="footnote accounting-footnote">
           <BookOpen size={13} />{" "}
           {tab === "Trial balance"
-            ? "Cumulative balances as of the selected date, including all earlier posted sandbox entries."
-            : "Starter accounts and entries are illustrative. No tax rates, opening company balances or live financial statements are configured."}
+            ? connection
+              ? "Cumulative balances from all saved postings through the selected date."
+              : "Cumulative balances as of the selected date, including all earlier posted sandbox entries."
+            : connection
+              ? "No tax calculation or statutory rates are configured. Development records only."
+              : "Starter accounts and entries are illustrative. No tax rates, opening company balances or live financial statements are configured."}
         </p>
       </section>
       {dialog && (
@@ -684,7 +813,9 @@ export default function Accounting() {
             onClose={closeDialog}
             title={
               draft
-                ? "New demo journal"
+                ? connection
+                  ? "New journal"
+                  : "New demo journal"
                 : selected
                   ? selected.reference
                   : reverse
@@ -693,341 +824,395 @@ export default function Accounting() {
             }
           >
             <p className="dialog-demo">
-              SYNTHETIC SANDBOX · NOT A LIVE POSTING
+              {connection
+                ? "DEVELOPMENT WORKSPACE · SAVED RECORDS"
+                : "SYNTHETIC SANDBOX · NOT A LIVE POSTING"}
             </p>
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-            {draft && (
-              <form onSubmit={submit} className="journal-form">
-                <div className="form-columns">
+            <fieldset disabled={busy}>
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+              {draft && (
+                <form onSubmit={submit} className="journal-form">
+                  <div className="form-columns">
+                    <label>
+                      Reference
+                      <input
+                        name="reference"
+                        autoFocus
+                        maxLength={80}
+                        required
+                        value={draft.reference}
+                        onChange={(e) =>
+                          setDraft({ ...draft, reference: e.target.value })
+                        }
+                        placeholder="DEMO-JRN-005"
+                      />
+                    </label>
+                    <label>
+                      Posting date
+                      <input
+                        type="date"
+                        name="posting-date"
+                        required
+                        value={draft.date}
+                        onChange={(e) =>
+                          setDraft({ ...draft, date: e.target.value })
+                        }
+                      />
+                    </label>
+                  </div>
                   <label>
-                    Reference
+                    Description
                     <input
-                      name="reference"
-                      autoFocus
-                      maxLength={80}
+                      name="description"
+                      maxLength={500}
                       required
-                      value={draft.reference}
+                      value={draft.description}
                       onChange={(e) =>
-                        setDraft({ ...draft, reference: e.target.value })
+                        setDraft({ ...draft, description: e.target.value })
                       }
-                      placeholder="DEMO-JRN-005"
+                      placeholder="Describe this synthetic entry"
                     />
                   </label>
-                  <label>
-                    Posting date
-                    <input
-                      type="date"
-                      name="posting-date"
-                      required
-                      value={draft.date}
-                      onChange={(e) =>
-                        setDraft({ ...draft, date: e.target.value })
-                      }
-                    />
-                  </label>
-                </div>
-                <label>
-                  Description
-                  <input
-                    name="description"
-                    maxLength={500}
-                    required
-                    value={draft.description}
-                    onChange={(e) =>
-                      setDraft({ ...draft, description: e.target.value })
-                    }
-                    placeholder="Describe this synthetic entry"
-                  />
-                </label>
-                <div className="journal-lines">
-                  {draft.lines.map((l, i) => (
-                    <div className="journal-line" key={i}>
-                      <label>
-                        Account {i + 1}
-                        <select
-                          required
-                          aria-label={`Account ${i + 1}`}
-                          value={l.accountId}
-                          onChange={(e) =>
-                            editLine(i, "accountId", e.target.value)
+                  <div className="journal-lines">
+                    {draft.lines.map((l, i) => (
+                      <div className="journal-line" key={i}>
+                        <label>
+                          Account {i + 1}
+                          <select
+                            required
+                            aria-label={`Account ${i + 1}`}
+                            value={l.accountId}
+                            onChange={(e) =>
+                              editLine(i, "accountId", e.target.value)
+                            }
+                          >
+                            <option value="">Select account</option>
+                            {state.accounts
+                              .filter((a) => a.active)
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.code} · {a.name}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                        <label>
+                          Debit
+                          <input
+                            aria-label={`Debit ${i + 1}`}
+                            inputMode="decimal"
+                            value={l.debit}
+                            onChange={(e) =>
+                              editLine(i, "debit", e.target.value)
+                            }
+                          />
+                        </label>
+                        <label>
+                          Credit
+                          <input
+                            aria-label={`Credit ${i + 1}`}
+                            inputMode="decimal"
+                            value={l.credit}
+                            onChange={(e) =>
+                              editLine(i, "credit", e.target.value)
+                            }
+                          />
+                        </label>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          type="button"
+                          disabled={draft.lines.length <= 2}
+                          aria-label={`Remove line ${i + 1}`}
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              lines: draft.lines.filter((_, n) => n !== i),
+                            })
                           }
                         >
-                          <option value="">Select account</option>
-                          {state.accounts
-                            .filter((a) => a.active)
-                            .map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.code} · {a.name}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                      <label>
-                        Debit
-                        <input
-                          aria-label={`Debit ${i + 1}`}
-                          inputMode="decimal"
-                          value={l.debit}
-                          onChange={(e) => editLine(i, "debit", e.target.value)}
-                        />
-                      </label>
-                      <label>
-                        Credit
-                        <input
-                          aria-label={`Credit ${i + 1}`}
-                          inputMode="decimal"
-                          value={l.credit}
-                          onChange={(e) =>
-                            editLine(i, "credit", e.target.value)
-                          }
-                        />
-                      </label>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        type="button"
-                        disabled={draft.lines.length <= 2}
-                        aria-label={`Remove line ${i + 1}`}
-                        onClick={() =>
-                          setDraft({
-                            ...draft,
-                            lines: draft.lines.filter((_, n) => n !== i),
-                          })
-                        }
-                      >
-                        <Trash2 size={15} />
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-                <div className="journal-total">
-                  <Button
-                    variant="outline"
-                    type="button"
-                    disabled={draft.lines.length >= 100}
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        lines: [...draft.lines, blankLine()],
-                      })
-                    }
-                  >
-                    <Plus size={14} />
-                    Add line
-                  </Button>
-                  <div>
-                    <span>
-                      Debits{" "}
-                      <b>
-                        {validAmounts
-                          ? exactMoney(draftTotals.debit)
-                          : "Invalid amount"}
-                      </b>
-                    </span>
-                    <span>
-                      Credits{" "}
-                      <b>
-                        {validAmounts
-                          ? exactMoney(draftTotals.credit)
-                          : "Invalid amount"}
-                      </b>
-                    </span>
-                    <strong
-                      className={
-                        validAmounts && draftTotals.debit === draftTotals.credit
-                          ? "balanced-text"
-                          : "unbalanced-text"
+                          <Trash2 size={15} />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="journal-total">
+                    <Button
+                      variant="outline"
+                      type="button"
+                      disabled={draft.lines.length >= 100}
+                      onClick={() =>
+                        setDraft({
+                          ...draft,
+                          lines: [...draft.lines, blankLine()],
+                        })
                       }
                     >
-                      {validAmounts
-                        ? `Difference: ${exactMoney(draftTotals.debit - draftTotals.credit)}`
-                        : "Use decimal amounts only"}
-                    </strong>
-                  </div>
-                </div>
-                <p className="muted">
-                  Amounts accept up to 4 decimal places. Posted entries cannot
-                  be edited; corrections use a linked reversal.
-                </p>
-                <div className="dialog-actions">
-                  <Button type="button" variant="outline" onClick={closeDialog}>
-                    Cancel
-                  </Button>
-                  <Button type="submit">Post demo journal</Button>
-                </div>
-              </form>
-            )}
-            {selected && (
-              <>
-                <p className="selected-description">{selected.description}</p>
-                <div className="journal-meta">
-                  <span>
-                    Posting date <b>{selected.date}</b>
-                  </span>
-                  <span>
-                    Status{" "}
-                    <b>
-                      {selected.reversalOf
-                        ? "Reversal"
-                        : state.journals.some(
-                              (j) => j.reversalOf === selected.id,
-                            )
-                          ? "Reversed"
-                          : "Posted"}
-                    </b>
-                  </span>
-                </div>
-                <div className="table-scroll">
-                  <table className="accounting-table">
-                    <thead>
-                      <tr>
-                        <th>Account</th>
-                        <th className="amount">Debit</th>
-                        <th className="amount">Credit</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selected.lines.map((l, i) => (
-                        <tr key={i}>
-                          <td>
-                            {
-                              state.accounts.find((a) => a.id === l.accountId)
-                                ?.name
-                            }
-                          </td>
-                          <td className="amount">
-                            {exactMoney(units(l.debit))}
-                          </td>
-                          <td className="amount">
-                            {exactMoney(units(l.credit))}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="footnote">
-                  Immutable entry · linked reversals preserve the original
-                  history.
-                </p>
-                <div className="dialog-actions">
-                  <Button variant="outline" onClick={closeDialog}>
-                    Close
-                  </Button>
-                  {!selected.reversalOf &&
-                    !state.journals.some(
-                      (j) => j.reversalOf === selected.id,
-                    ) && (
-                      <Button
-                        onClick={() => {
-                          setReverse(selected);
-                          setSelected(null);
-                          setReason("");
-                        }}
+                      <Plus size={14} />
+                      Add line
+                    </Button>
+                    <div>
+                      <span>
+                        Debits{" "}
+                        <b>
+                          {validAmounts
+                            ? exactMoney(draftTotals.debit)
+                            : "Invalid amount"}
+                        </b>
+                      </span>
+                      <span>
+                        Credits{" "}
+                        <b>
+                          {validAmounts
+                            ? exactMoney(draftTotals.credit)
+                            : "Invalid amount"}
+                        </b>
+                      </span>
+                      <strong
+                        className={
+                          validAmounts &&
+                          draftTotals.debit === draftTotals.credit
+                            ? "balanced-text"
+                            : "unbalanced-text"
+                        }
                       >
-                        <RotateCcw size={15} />
-                        Reverse journal
-                      </Button>
-                    )}
-                </div>
-              </>
-            )}
-            {reverse && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  attempt(() => {
-                    setState(
-                      reverseDemo(
-                        state,
-                        reverse.id,
-                        crypto.randomUUID(),
-                        reversalDate,
-                        reason,
-                      ),
-                    );
-                    setMessage(
-                      `Created a linked reversal for ${reverse.reference}. The original entry is preserved.`,
-                    );
-                    closeDialog();
-                  });
-                }}
-              >
-                <p>
-                  Reverse <b>{reverse.reference}</b> with an equal and opposite
-                  entry in an open period.
-                </p>
-                <label>
-                  Reversal posting date
-                  <input
-                    type="date"
-                    value={reversalDate}
-                    required
-                    onChange={(e) => setReversalDate(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Reason
-                  <input
-                    maxLength={400}
-                    value={reason}
-                    required
-                    onChange={(e) => setReason(e.target.value)}
-                    placeholder="Why is this correction needed?"
-                  />
-                </label>
-                <div className="dialog-actions">
-                  <Button type="button" variant="outline" onClick={closeDialog}>
-                    Cancel
-                  </Button>
-                  <Button type="submit">Create demo reversal</Button>
-                </div>
-              </form>
-            )}
-            {periodAction && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  attempt(() => {
-                    const period = state.periods.find(
-                      (p) => p.id === periodAction,
-                    )!;
-                    setState(
-                      setPeriodLock(state, period.id, !period.locked, reason),
-                    );
-                    setMessage(
-                      `${period.name} ${period.locked ? "reopened" : "locked"} in the sandbox. The reason was added to the audit trail.`,
-                    );
-                    closeDialog();
-                  });
-                }}
-              >
-                <p>
-                  {state.periods.find((p) => p.id === periodAction)?.locked
-                    ? "Reopening permits new postings in this period. Live reopening requires administrator permission."
-                    : "Locking blocks new journals and reversals dated in this period."}
-                </p>
-                <label>
-                  Reason
-                  <input
-                    maxLength={500}
-                    required
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </label>
-                <div className="dialog-actions">
-                  <Button type="button" variant="outline" onClick={closeDialog}>
-                    Cancel
-                  </Button>
-                  <Button type="submit">Confirm period change</Button>
-                </div>
-              </form>
-            )}
+                        {validAmounts
+                          ? `Difference: ${exactMoney(draftTotals.debit - draftTotals.credit)}`
+                          : "Use decimal amounts only"}
+                      </strong>
+                    </div>
+                  </div>
+                  <p className="muted">
+                    Amounts accept up to 4 decimal places. Posted entries cannot
+                    be edited; corrections use a linked reversal.
+                  </p>
+                  <div className="dialog-actions">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={closeDialog}
+                    >
+                      Cancel
+                    </Button>
+                    <Button type="submit">
+                      {busy
+                        ? "Saving…"
+                        : connection
+                          ? "Post journal"
+                          : "Post demo journal"}
+                    </Button>
+                  </div>
+                </form>
+              )}
+              {selected && (
+                <>
+                  <p className="selected-description">{selected.description}</p>
+                  <div className="journal-meta">
+                    <span>
+                      Posting date <b>{selected.date}</b>
+                    </span>
+                    <span>
+                      Status{" "}
+                      <b>
+                        {selected.reversalOf
+                          ? "Reversal"
+                          : state.journals.some(
+                                (j) => j.reversalOf === selected.id,
+                              )
+                            ? "Reversed"
+                            : "Posted"}
+                      </b>
+                    </span>
+                  </div>
+                  <div className="table-scroll">
+                    <table className="accounting-table">
+                      <thead>
+                        <tr>
+                          <th>Account</th>
+                          <th className="amount">Debit</th>
+                          <th className="amount">Credit</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selected.lines.map((l, i) => (
+                          <tr key={i}>
+                            <td>
+                              {
+                                state.accounts.find((a) => a.id === l.accountId)
+                                  ?.name
+                              }
+                            </td>
+                            <td className="amount">
+                              {exactMoney(units(l.debit))}
+                            </td>
+                            <td className="amount">
+                              {exactMoney(units(l.credit))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="footnote">
+                    Immutable entry · linked reversals preserve the original
+                    history.
+                  </p>
+                  <div className="dialog-actions">
+                    <Button variant="outline" onClick={closeDialog}>
+                      Close
+                    </Button>
+                    {!selected.reversalOf &&
+                      !state.journals.some(
+                        (j) => j.reversalOf === selected.id,
+                      ) && (
+                        <Button
+                          onClick={() => {
+                            setReverse(selected);
+                            setReversalKey(crypto.randomUUID());
+                            setSelected(null);
+                            setReason("");
+                          }}
+                        >
+                          <RotateCcw size={15} />
+                          Reverse journal
+                        </Button>
+                      )}
+                  </div>
+                </>
+              )}
+              {reverse && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void attempt(async () => {
+                      if (connection) {
+                        await connection.reverse(
+                          reverse.id,
+                          reversalKey,
+                          reversalDate,
+                          reason,
+                        );
+                        await refreshRecords();
+                      } else
+                        setState(
+                          reverseDemo(
+                            state,
+                            reverse.id,
+                            reversalKey,
+                            reversalDate,
+                            reason,
+                          ),
+                        );
+                      setMessage(
+                        `Created a linked reversal for ${reverse.reference}. The original entry is preserved.`,
+                      );
+                      dismissDialog();
+                    });
+                  }}
+                >
+                  <p>
+                    Reverse <b>{reverse.reference}</b> with an equal and
+                    opposite entry in an open period.
+                  </p>
+                  <label>
+                    Reversal posting date
+                    <input
+                      type="date"
+                      value={reversalDate}
+                      required
+                      onChange={(e) => setReversalDate(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Reason
+                    <input
+                      maxLength={400}
+                      value={reason}
+                      required
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="Why is this correction needed?"
+                    />
+                  </label>
+                  <div className="dialog-actions">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={closeDialog}
+                    >
+                      Cancel
+                    </Button>
+                    <Button type="submit">
+                      {busy
+                        ? "Saving…"
+                        : connection
+                          ? "Create reversal"
+                          : "Create demo reversal"}
+                    </Button>
+                  </div>
+                </form>
+              )}
+              {periodAction && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void attempt(async () => {
+                      const period = state.periods.find(
+                        (p) => p.id === periodAction,
+                      )!;
+                      if (connection) {
+                        await connection.lock(
+                          period.id,
+                          !period.locked,
+                          reason,
+                        );
+                        await refreshRecords();
+                      } else
+                        setState(
+                          setPeriodLock(
+                            state,
+                            period.id,
+                            !period.locked,
+                            reason,
+                          ),
+                        );
+                      setMessage(
+                        `${period.name} ${period.locked ? "reopened" : "locked"} ${connection ? "in the saved development ledger" : "in the sandbox"}. The reason was added to the audit trail.`,
+                      );
+                      dismissDialog();
+                    });
+                  }}
+                >
+                  <p>
+                    {state.periods.find((p) => p.id === periodAction)?.locked
+                      ? "Reopening permits new postings in this period. Live reopening requires administrator permission."
+                      : "Locking blocks new journals and reversals dated in this period."}
+                  </p>
+                  <label>
+                    Reason
+                    <input
+                      maxLength={500}
+                      required
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                  <div className="dialog-actions">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={closeDialog}
+                    >
+                      Cancel
+                    </Button>
+                    <Button type="submit">Confirm period change</Button>
+                  </div>
+                </form>
+              )}
+            </fieldset>
           </AccountingDialog>
         </div>
       )}

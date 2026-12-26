@@ -9,7 +9,8 @@ npm ci
 npm run dev
 ```
 
-Optional Supabase settings: copy `.env.example` to `.env.local`. Without them, the public demo works and sign-in clearly reports missing setup. Authenticated mode is an empty workspace, not a functioning accounting system.
+For local Supabase settings, copy `.env.example` to `.env.local` and use the project URL and frontend publishable key. Without them, the public demo works and sign-in clearly reports missing setup. Never put a secret/service-role key in frontend settings.
+The hosted deployment now connects to the isolated `caneflow-dev` backend. Use **Sign in** for company membership and saved development accounting. Public **Accounting** remains a separate in-memory demo. Read [connected accounting and validation](docs/12-connected-accounting.md) for current behavior and limits.
 
 ```sh
 npm run build
@@ -23,4 +24,4 @@ Start with [research](docs/01-research-and-parity.md), [requirements](docs/02-pr
 
 The supplied SoCane logo now anchors the app design. Try **Accounting** for the starter chart, exact journal entry, reversals, ledger, trial balance and fiscal period sandbox. Changes are in memory only and reset when leaving that page. The overview dashboard remains independently illustrated.
 
-Read the [Phase 2 implementation](docs/09-phase-2-accounting.md), [brand guidelines](docs/brand-guidelines.md) and [current validation](docs/10-current-validation.md). Database integrity tests execute the actual migration in local PostgreSQL through PGlite. No hosted migration has been applied; a dedicated CaneFlow backend is still outstanding. No real financial data, live company posting, statutory calculations or paid services are included.
+Read the [Phase 2 foundation](docs/09-phase-2-accounting.md), [brand guidelines](docs/brand-guidelines.md) and [connected accounting](docs/12-connected-accounting.md). Migrations have been applied to the development backend and tested locally and through hosted Auth/PostgREST. No real financial data, production company books, statutory calculations or paid services are included.

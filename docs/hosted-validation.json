@@ -1,0 +1,14 @@
+{
+  "environment": "isolated synthetic caneflow-dev fixture",
+  "checks": [
+    "Actual Supabase Auth password sign-in for all synthetic roles",
+    "Anonymous, sales and other-tenant accounting access denied",
+    "Posting role, administrator-only reopening and membership write restrictions",
+    "Concurrent duplicate posting produces one exact, persistent journal",
+    "Concurrent posting/period-lock commands preserve valid ordering",
+    "Concurrent reversals create one inverse entry and keep every journal balanced",
+    "Browser sign-in, exact posting, persistence after reload and sign-out",
+    "Sales browser session sees role restriction instead of finance data"
+  ],
+  "result": "passed"
+}
