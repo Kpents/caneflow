@@ -90,6 +90,71 @@ async function rejects(operation: () => Promise<unknown>, pattern: RegExp) {
   }
 }
 describe("PostgreSQL accounting boundary (PGlite, not a hosted Supabase project)", () => {
+  it("returns a consistent string-valued snapshot only to authorized finance members", async () => {
+    await post();
+    const result = await db.query<{ snapshot: unknown }>(
+      "select public.accounting_snapshot($1) as snapshot",
+      [company],
+    );
+    const snapshot = result.rows[0].snapshot as {
+      journals: { lines: { debit: string }[] }[];
+      accounts: unknown[];
+    };
+    expect(snapshot.journals[0].lines[0].debit).toBe("0.1000");
+    expect(snapshot.accounts).toHaveLength(2);
+    await asUser(sales);
+    await rejects(
+      () => db.query("select public.accounting_snapshot($1)", [company]),
+      /Not authorized/,
+    );
+    await asUser(outsider);
+    await rejects(
+      () => db.query("select public.accounting_snapshot($1)", [company]),
+      /Not authorized/,
+    );
+  });
+  it("audits account creation and restricts fiscal period creation to administrators", async () => {
+    await asUser(accountant);
+    await db.query("select public.create_account($1,$2,$3,$4)", [
+      company,
+      "6100",
+      "Synthetic utilities",
+      "Expense",
+    ]);
+    expect((await db.query("select * from public.accounts")).rows).toHaveLength(
+      3,
+    );
+    await rejects(
+      () =>
+        db.query("select public.create_fiscal_period($1,$2,$3,$4)", [
+          company,
+          "January",
+          "2027-01-01",
+          "2027-01-31",
+        ]),
+      /Not authorized/,
+    );
+    await asUser(admin);
+    await db.query("select public.create_fiscal_period($1,$2,$3,$4)", [
+      company,
+      "January",
+      "2027-01-01",
+      "2027-01-31",
+    ]);
+    await rejects(
+      () =>
+        db.query("select public.create_fiscal_period($1,$2,$3,$4)", [
+          company,
+          "Overlap",
+          "2027-01-15",
+          "2027-02-28",
+        ]),
+      /overlap/,
+    );
+    expect(
+      (await db.query("select * from public.audit_events")).rows,
+    ).toHaveLength(2);
+  });
   it("preserves maximum supported monetary precision", async () => {
     await post(randomUUID(), [
       { account_id: cash, debit: "9999999999999999.9999", credit: "0" },

@@ -1,5 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { useEffect, useState } from "react";
+import {
+  NavLink,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import {
   AreaChart,
   Area,
@@ -41,9 +47,10 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { Button } from "./components/ui/button";
 import { filteredTransactions, money, periods, type Period } from "./lib/demo";
-import { supabase } from "./lib/supabase";
+import { supabase, authCallbackPending } from "./lib/supabase";
 import { Logo } from "./components/Logo";
 import Accounting from "./features/accounting/Accounting";
+import Workspace from "./features/workspace/Workspace";
 
 const modules = [
   { name: "Overview", path: "/", icon: LayoutDashboard, phase: 1 },
@@ -67,6 +74,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(!supabase);
   const [notice, setNotice] = useState("");
   const location = useLocation();
+  const navigate = useNavigate();
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     localStorage.setItem("caneflow-theme", dark ? "dark" : "light");
@@ -79,6 +87,7 @@ export default function App() {
       .then(({ data, error }) => {
         if (active) {
           setSession(data.session);
+          if (authCallbackPending) navigate("/workspace", { replace: true });
           setAuthReady(true);
           if (error) setNotice("Could not restore sign-in. Please try again.");
         }
@@ -768,110 +777,6 @@ function Planned({ name, phase }: { name: string; phase: number }) {
       <Button asChild>
         <NavLink to="/">
           Back to overview <ArrowRight size={16} />
-        </NavLink>
-      </Button>
-    </section>
-  );
-}
-
-function Workspace({
-  session,
-  ready,
-  onNotice,
-}: {
-  session: Session | null;
-  ready: boolean;
-  onNotice: (s: string) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function login(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!supabase) return;
-    const form = new FormData(e.currentTarget);
-    setBusy(true);
-    setError("");
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: String(form.get("email")),
-        password: String(form.get("password")),
-      });
-      if (error)
-        setError("Sign-in failed. Check your credentials and try again.");
-    } catch {
-      setError("Unable to connect. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  if (!ready)
-    return (
-      <div className="panel planned" role="status">
-        Checking sign-in…
-      </div>
-    );
-  if (session)
-    return (
-      <section className="panel planned">
-        <p className="eyebrow">AUTHENTICATED WORKSPACE</p>
-        <h1>Welcome to CaneFlow</h1>
-        <p>Signed in as {session.user.email}</p>
-        <p>
-          Business data is not connected. Company memberships, database
-          permissions and accounting APIs must be configured and tested before
-          business use.
-        </p>
-        <Button
-          onClick={async () => {
-            const { error } = await supabase!.auth.signOut();
-            if (error) onNotice("Sign-out failed. Please retry.");
-          }}
-        >
-          Sign out
-        </Button>
-      </section>
-    );
-  return (
-    <section className="panel auth">
-      <Logo className="auth-logo" />
-      <p className="eyebrow">BUSINESS WORKSPACE</p>
-      <h1>Welcome back</h1>
-      <p>Sign in to your SoCane workspace.</p>
-      {!supabase ? (
-        <div className="setup-note">
-          <b>Supabase setup required</b>
-          <p>
-            Sign-in is unavailable until the project URL and publishable key are
-            configured. The public demo is available without an account.
-          </p>
-        </div>
-      ) : (
-        <form onSubmit={login}>
-          <label>
-            Email
-            <input name="email" type="email" autoComplete="username" required />
-          </label>
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-            />
-          </label>
-          {error && <p role="alert">{error}</p>}
-          <Button type="submit" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"}
-          </Button>
-          <small>
-            Existing accounts only. Ask your administrator for access.
-          </small>
-        </form>
-      )}
-      <Button variant="outline" asChild>
-        <NavLink to="/">
-          Explore the demo <ArrowRight size={16} />
         </NavLink>
       </Button>
     </section>

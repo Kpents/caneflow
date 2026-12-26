@@ -27,6 +27,6 @@ npm run test:e2e
 
 To reproduce Pages locally, set `VITE_BASE_PATH=/caneflow/` in the shell before running `npm run build` and `npm run test:pwa`. The production browser suite uses port 4176 so it does not collide with the regular local preview. Clear that environment override when returning to root-path local development.
 
-Develop changes on focused branches, run relevant checks and use pull requests for review. Merge approved work to `main` to publish. The initial application checkpoint is commit `99fbda4`; the migration remains unapplied to a hosted database. The next accounting work is authenticated company selection and tested RPC integration on a dedicated development Supabase project, followed by concurrency tests and accountant signoff.
+Develop changes on focused branches, run relevant checks and use pull requests for review. Merge approved work to `main` to publish. The initial application checkpoint is commit `99fbda4`; subsequent development-backend migrations and Auth/PostgREST/concurrency validation are documented in 12-connected-accounting.md. Accountant signoff and production operating procedures remain prerequisites for using real records.
 
 To recover a previous frontend version, revert the relevant change through Git and let the workflow redeploy the tested result. Database rollback is a separate operation and must preserve posted financial histories; frontend rollback must not imply destructive database changes.

@@ -1,5 +1,7 @@
 # Phase 2 accounting foundation and SoCane branding
 
+Foundation snapshot. The later hosted connection, applied migrations and current validation are documented in 12-connected-accounting.md.
+
 User reviewed Phase 1 and authorized continued development. The official supplied logo now replaces the placeholder across navigation, sign-in, header, footer, favicon and PWA manifest. Original 4500×4500 transparent PNG is preserved at `public/brand/socane-logo.png`. The forest colour sampled from its artwork is #215831, paired with cane green #A5D65D and cream #F7F9F5. Do not redraw the lettering or replace the supplied asset. Sidebar contrast, selected navigation and restrained rounded shapes follow the logo.
 
 ## What is available

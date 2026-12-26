@@ -51,6 +51,7 @@ export interface FiscalPeriod {
   locked: boolean;
 }
 export interface AuditEvent {
+  actor?: string;
   id: string;
   at: string;
   action: string;

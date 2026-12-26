@@ -1,5 +1,7 @@
 # Current validation — SoCane branding and accounting foundation
 
+This records the earlier foundation checkpoint. See 12-connected-accounting.md for the subsequent hosted-backend validation and current limits.
+
 The original logo has been incorporated without altering the image file. Its forest green anchors navigation and primary actions; cane green marks the active section. The logo appears in the sidebar, top bar, sign-in, module placeholders, footer, favicon and PWA manifest. Light/dark desktop and mobile screenshots are saved under `docs/screenshots`.
 
 | Check | Result |

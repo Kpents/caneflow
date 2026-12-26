@@ -11,3 +11,4 @@
 - Run build, Vitest and relevant Playwright checks; add database tests before financial posting. Record actual results and limitations in docs.
 - Static PWA caches must never hold authenticated company responses. GitHub Pages is frontend only.
 - Source repository is https://github.com/Kpents/caneflow; public Pages URL is https://kpents.github.io/caneflow/. The user explicitly approved public hosting. Main deploys through checks in .github/workflows/pages.yml; focused branches and pull requests are the default for subsequent changes.
+- Development backend is caneflow-dev (ewucdiijjuedoxqkjpbg). The user authorized this Free-plan project, the designated administrator invitation and four isolated synthetic test accounts. Those test accounts were disabled after verification; do not reuse them. No paid upgrade is authorized. Use docs/12-connected-accounting.md for current connection boundaries and validation.

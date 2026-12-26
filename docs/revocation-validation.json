@@ -1,0 +1,7 @@
+{
+  "result": "passed",
+  "checks": [
+    "Existing access token loses finance access after membership revocation",
+    "Disabled synthetic account cannot start a new session"
+  ]
+}
