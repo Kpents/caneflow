@@ -1,5 +1,5 @@
-// Usage: npm run recovery:drill -- /absolute/path/backup.caneflow
-// Reads passphrase from a masked terminal prompt; no password command arguments or env vars.
+// PowerShell 7: Read-Host -MaskInput 'Backup passphrase' | npm run recovery:drill -- /absolute/path/backup.caneflow
+// Reads the passphrase from standard input; never use password arguments or environment variables.
 import { readFile, readdir } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { PGlite } from "@electric-sql/pglite";
@@ -18,38 +18,38 @@ if (
   header.cipher !== "AES-256-GCM"
 )
   throw new Error("Unsupported encrypted format");
-if (!process.stdin.isTTY)
+// Use an external masked prompt; embedded PostgreSQL must not inherit an active TTY reader.
+if (process.stdin.isTTY)
   throw new Error(
-    "Run from an interactive terminal to enter the passphrase securely.",
+    "Pipe the passphrase from a masked prompt. PowerShell: Read-Host -MaskInput 'Backup passphrase' | npm run recovery:drill -- <backup.caneflow>",
   );
-process.stdout.write("Backup passphrase: ");
-let passphrase = "";
-process.stdin.setRawMode(true);
-process.stdin.resume();
-await new Promise((resolve, reject) => {
-  function input(chunk) {
-    for (const ch of chunk.toString()) {
-      if (ch === "\u0003") {
-        cleanup();
-        reject(new Error("Cancelled"));
-        return;
-      }
-      if (ch === "\r" || ch === "\n") {
-        cleanup();
-        resolve();
-        return;
-      }
-      if (ch === "\u007f" || ch === "\b") passphrase = passphrase.slice(0, -1);
-      else if (ch >= " ") passphrase += ch;
+let passphrase = await new Promise((resolve, reject) => {
+  const chunks = [];
+  let length = 0;
+  process.stdin.on("data", (chunk) => {
+    length += chunk.length;
+    if (length > 4 * 1024 * 1024) {
+      reject(new Error("Passphrase input too large"));
+      process.stdin.destroy();
+      return;
     }
-  }
-  function cleanup() {
-    process.stdin.off("data", input);
-    process.stdin.setRawMode(false);
-    process.stdin.pause();
-    process.stdout.write("\n");
-  }
-  process.stdin.on("data", input);
+    chunks.push(chunk);
+  });
+  process.stdin.once("error", reject);
+  process.stdin.once("end", () => {
+    const buffer = Buffer.concat(chunks);
+    const value = buffer.toString("utf8").replace(/\r?\n$/, "");
+    buffer.fill(0);
+    if (value.length < 16 || value.includes("\n") || value.includes("\r")) {
+      reject(
+        new Error(
+          "Supply one backup passphrase line of at least 16 characters",
+        ),
+      );
+      return;
+    }
+    resolve(value);
+  });
 });
 const material = await webcrypto.subtle.importKey(
   "raw",

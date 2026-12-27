@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { decryptBackup } from "../../src/lib/recovery/encryption";
 const company = "33333333-0000-4000-8000-000000000001",
   user = "33333333-0000-4000-8000-000000000010";
-async function mock(page: Page, role = "administrator") {
+async function mock(page: Page, role = "administrator", reservation = false) {
   const launch: any = {
     profile: null,
     reconciliations: [],
@@ -67,7 +67,19 @@ async function mock(page: Page, role = "administrator") {
     },
     operations: operation,
   };
-  const attachments: any[] = [];
+  const attachments: any[] = reservation
+    ? [
+        {
+          id: "33333333-0000-4000-8000-000000000030",
+          event_id: "expense",
+          name: "original.pdf",
+          mime: "application/pdf",
+          bytes: 4,
+          path: company + "/expense/33333333-0000-4000-8000-000000000030.pdf",
+          state: "pending",
+        },
+      ]
+    : [];
   const objects = new Map<string, Buffer>();
   const commands: any[] = [];
   const payload = Buffer.from(
@@ -192,7 +204,7 @@ async function mock(page: Page, role = "administrator") {
       });
     return route.fulfill({ json: [] });
   });
-  return { launch, commands };
+  return { launch, commands, attachments };
 }
 test("administrator saves company details without enabling production", async ({
   page,
@@ -252,14 +264,14 @@ test("finance matches and finalizes a bank statement then exports the record", a
 test("finance attaches and downloads private evidence", async ({ page }) => {
   await mock(page);
   await page.goto("/#/workspace?view=evidence");
-  await page.getByRole("combobox", { name: "Transaction", exact: true }).selectOption("expense");
   await page
-    .getByLabel("Receipt file")
-    .setInputFiles({
-      name: "synthetic-receipt.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from("%PDF"),
-    });
+    .getByRole("combobox", { name: "Transaction", exact: true })
+    .selectOption("expense");
+  await page.getByLabel("Receipt file").setInputFiles({
+    name: "synthetic-receipt.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF"),
+  });
   await page.getByRole("button", { name: "Upload private receipt" }).click();
   await expect(page.getByRole("status")).toContainText("uploaded privately");
   const download = page.waitForEvent("download");
@@ -309,4 +321,34 @@ test("sales role cannot open financial controls or company backups", async ({
       page.getByRole("button", { name: "Download encrypted backup" }),
     ).toHaveCount(0);
   }
+});
+
+test("finance resumes a pending upload after reload without duplicating its reservation", async ({
+  page,
+}) => {
+  const { attachments } = await mock(page, "administrator", true);
+  await page.goto("/#/workspace?view=evidence");
+  await page.getByRole("button", { name: "Resume original.pdf" }).click();
+  await page
+    .getByLabel("Receipt file")
+    .setInputFiles({
+      name: "wrong.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF"),
+    });
+  await page.getByRole("button", { name: "Upload private receipt" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Choose the original file",
+  );
+  await page
+    .getByLabel("Receipt file")
+    .setInputFiles({
+      name: "original.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF"),
+    });
+  await page.getByRole("button", { name: "Upload private receipt" }).click();
+  await expect(page.getByRole("status")).toContainText("uploaded privately");
+  expect(attachments).toHaveLength(1);
+  expect(attachments[0].state).toBe("attached");
 });

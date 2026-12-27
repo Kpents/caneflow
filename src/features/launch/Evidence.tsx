@@ -17,7 +17,8 @@ export default function Evidence({
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [event, setEvent] = useState(""),
-    [file, setFile] = useState<File | null>(null);
+    [file, setFile] = useState<File | null>(null),
+    [resume, setResume] = useState<Attachment | null>(null);
   const pending = useRef<{ id: string; event: string; file: File } | null>(
       null,
     ),
@@ -44,15 +45,27 @@ export default function Evidence({
     setBusy(true);
     setError("");
     setNotice("");
-    if (
-      !pending.current ||
-      pending.current.file !== file ||
-      pending.current.event !== event
-    )
-      pending.current = { id: crypto.randomUUID(), event, file };
     try {
-      await connection.upload(pending.current.id, event, file);
+      if (
+        resume &&
+        (resume.event_id !== event ||
+          resume.name !== file.name ||
+          resume.mime !== file.type ||
+          resume.bytes !== file.size)
+      )
+        throw new Error(
+          "Choose the original file with the reserved name, type and size.",
+        );
+      if (resume) pending.current = { id: resume.id, event, file };
+      else if (
+        !pending.current ||
+        pending.current.file !== file ||
+        pending.current.event !== event
+      )
+        pending.current = { id: crypto.randomUUID(), event, file };
+      await connection.upload(pending.current!.id, event, file);
       pending.current = null;
+      setResume(null);
       setFile(null);
       if (input.current) input.current.value = "";
       setNotice("Receipt uploaded privately.");
@@ -106,6 +119,12 @@ export default function Evidence({
           files cannot be overwritten. Check files before opening; automated
           malware scanning is not configured.
         </p>
+        {resume && (
+          <p>
+            Resuming {resume.name}. Choose the original file; this completes the
+            existing reservation after a reload.
+          </p>
+        )}
         <form onSubmit={upload}>
           <fieldset disabled={busy || !data}>
             <div className="ops-form-grid">
@@ -114,7 +133,11 @@ export default function Evidence({
                 <select
                   required
                   value={event}
-                  onChange={(e) => setEvent(e.target.value)}
+                  onChange={(e) => {
+                    setEvent(e.target.value);
+                    setResume(null);
+                    pending.current = null;
+                  }}
                 >
                   <option value="">Choose a posted transaction</option>
                   {data?.events
@@ -169,6 +192,25 @@ export default function Evidence({
                   <td>{(a.bytes / 1024).toFixed(1)} KB</td>
                   <td>{a.state}</td>
                   <td>
+                    {a.state === "pending" && (
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setResume(a);
+                          setEvent(a.event_id);
+                          setFile(null);
+                          pending.current = null;
+                          if (input.current) input.current.value = "";
+                          setError("");
+                          setNotice(
+                            "Choose the original file, then upload to finish this reservation.",
+                          );
+                        }}
+                      >
+                        Resume {a.name}
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       disabled={busy || a.state !== "attached"}
