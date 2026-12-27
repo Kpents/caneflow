@@ -3,6 +3,8 @@ import { Button } from "../../components/ui/button";
 import { exactMoney, decimal, units } from "../accounting/ledger";
 import { csvText } from "../../lib/csv";
 import { summarize, type BusinessState } from "./model";
+import ReportCharts from "./ReportCharts";
+import { reportAt } from "./reports";
 import type { OperationsConnection } from "./api";
 import "./operations.css";
 const money = exactMoney;
@@ -15,6 +17,8 @@ export default function Business({
   name: string;
   view: "overview" | "reports";
 }) {
+  const [from, setFrom] = useState(new Date().toISOString().slice(0, 8) + "01"),
+    [to, setTo] = useState(new Date().toISOString().slice(0, 10));
   const [data, setData] = useState<BusinessState | null>(null),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(false);
@@ -46,18 +50,63 @@ export default function Business({
       active = false;
     };
   }, [connection]);
-  const s = data ? summarize(data) : null;
+  let report: ReturnType<typeof reportAt> | null = null;
+  let reportError = "";
+  try {
+    if (data) report = reportAt(data, from, to);
+  } catch (e) {
+    reportError = e instanceof Error ? e.message : "Invalid report dates";
+  }
+  const snapshot = report?.snapshot;
+  const s = snapshot ? summarize(snapshot) : null;
   function exportReport() {
-    if (!s || !data) return;
+    if (!s || !data || !report || !snapshot) return;
     const rows = [
       ["Section", "Account / metric", "GHS"],
-      ["Income", "Revenue", decimal(s.revenue)],
-      ["Income", "Expenses", decimal(s.expenses)],
-      ["Income", "Net result", decimal(s.profit)],
+      ["Period", from, to],
+      ["Income", "Revenue", decimal(report!.revenue)],
+      ["Income", "Expenses", decimal(report!.expenses)],
+      ["Income", "Net result", decimal(report!.profit)],
       ...data.ledger.accounts.map((a) => [
         "Trial balance",
         a.code + " " + a.name,
         decimal(s.balances.get(a.id) ?? 0n),
+      ]),
+      ["Balance sheet", "As of", to],
+      ["Balance sheet", "Assets", decimal(s.assets)],
+      ["Balance sheet", "Liabilities", decimal(s.liabilities)],
+      ["Balance sheet", "Equity", decimal(s.equity)],
+      ["Balance sheet", "Accumulated result", decimal(s.profit)],
+      ...snapshot.sales.invoices.map((i) => [
+        "Receivables",
+        i.number ?? i.id,
+        decimal(units(i.total) - units(i.paid)),
+        i.due_date,
+      ]),
+      ...s.bills.map((e) => [
+        "Payables",
+        e.reference,
+        decimal(units(e.amount ?? "0") - units(e.paid ?? "0")),
+        e.due_date ?? "",
+      ]),
+      ...snapshot.operations.lots.map((l) => [
+        "Inventory",
+        l.code,
+        l.remaining_value ?? "",
+        l.remaining,
+      ]),
+      ...report.profitByProduct.map((p) => [
+        "Product gross contribution",
+        p.name,
+        decimal(p.revenue - p.cost),
+        String(p.quantity),
+      ]),
+      ["Cash movement", "Opening", decimal(report.cashOpening)],
+      ...report.cashMovements.map((j) => [
+        "Cash movement",
+        j.reference,
+        decimal(j.net),
+        j.date,
       ]),
       ["Control", "Balance sheet difference", decimal(s.balanceDifference)],
       ["Control", "Inventory lots", decimal(s.stockValue)],
@@ -75,11 +124,11 @@ export default function Business({
     );
     const a = document.createElement("a");
     a.href = url;
-    a.download = "caneflow-pilot-report.csv";
+    a.download = "caneflow-financial-report.csv";
     a.click();
     URL.revokeObjectURL(url);
   }
-  const date = new Date().toISOString().slice(0, 10);
+  const date = to;
   function aging(due: string) {
     const days = Math.max(
       0,
@@ -96,18 +145,27 @@ export default function Business({
             : "90+ days";
   }
   return (
-    <div className="operations">
+    <div className="operations financial-report">
       <div className="sales-title">
         <div>
           <p className="eyebrow">SOCANE · INTERNAL PILOT</p>
           <h1>
             {view === "overview" ? "Business overview" : "Financial reports"}
           </h1>
-          <p>{name} · all recorded entries</p>
+          <p>
+            {name} · period {from} to {to} · balances at {to}
+          </p>
         </div>
         <div className="sales-actions">
           <Button variant="outline" onClick={load} disabled={loading}>
             Refresh reports
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!s}
+            onClick={() => window.print()}
+          >
+            Print / save PDF
           </Button>
           <Button variant="outline" disabled={!s} onClick={exportReport}>
             Export report CSV
@@ -118,18 +176,53 @@ export default function Business({
         <div>
           <b>Connected pilot data</b>
           <p>
-            These figures come from one consistent database snapshot. All
-            recorded journals are included; this is not a date-filtered or
-            statutory report. Financial setup still requires accountant review.
+            These figures come from one consistent database snapshot. Income and
+            cash movements use the selected period. Balance sheet, ageing and
+            stock use the end date, including reversals at their posting dates.
+            Financial setup still requires accountant review.
           </p>
         </div>
       </div>
+      <div className="panel sales-panel">
+        <div className="ops-form-grid">
+          <label>
+            Report from
+            <input
+              type="date"
+              required
+              value={from}
+              max={to}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+          </label>
+          <label>
+            Report to / as of
+            <input
+              type="date"
+              required
+              value={to}
+              min={from}
+              max={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </label>
+        </div>
+        <p>
+          Profit uses both dates. Assets, liabilities and accumulated earnings
+          include all entries through the end date.
+        </p>
+      </div>
+      {reportError && (
+        <p role="alert" className="form-error">
+          {reportError}
+        </p>
+      )}
       {error && (
         <p role="alert" className="form-error">
           {error}
         </p>
       )}
-      {!s || !data ? (
+      {!s || !data || !report || !snapshot ? (
         <p role="status">
           {error ? "Refresh to retry." : "Loading business data…"}
         </p>
@@ -137,9 +230,9 @@ export default function Business({
         <>
           <div className="ops-metrics">
             {[
-              ["Revenue", s.revenue],
-              ["Expenses", s.expenses],
-              ["Net result", s.profit],
+              ["Revenue", report.revenue],
+              ["Expenses", report.expenses],
+              ["Net result", report.profit],
               ["Receivables", s.ar],
               ["Payables", s.ap],
               ["Stock value", s.stockValue],
@@ -150,36 +243,41 @@ export default function Business({
               </div>
             ))}
           </div>
+          <ReportCharts data={data} from={from} to={to} />
           <div className="ops-columns">
             <section className="panel sales-panel">
               <h2>Income statement</h2>
-              <p>All recorded activity · material cost of production only</p>
+              <p>
+                {from} to {to} · recorded production costs only
+              </p>
               <dl className="ops-statement">
                 <dt>Revenue</dt>
-                <dd>{money(s.revenue)}</dd>
+                <dd>{money(report.revenue)}</dd>
                 <dt>Cost of goods sold</dt>
                 <dd>
-                  {s.cogs === null ? "Configure operations" : money(s.cogs)}
+                  {report.cogs === null
+                    ? "Configure operations"
+                    : money(report.cogs)}
                 </dd>
                 <dt>Gross result</dt>
                 <dd>
-                  {s.cogs === null
+                  {report.cogs === null
                     ? "Not available"
-                    : money(s.revenue - s.cogs)}
+                    : money(report.revenue - report.cogs)}
                 </dd>
                 <dt>Other expenses</dt>
                 <dd>
-                  {s.cogs === null
-                    ? money(s.expenses)
-                    : money(s.expenses - s.cogs)}
+                  {report.cogs === null
+                    ? money(report.expenses)
+                    : money(report.expenses - report.cogs)}
                 </dd>
                 <dt>Net result</dt>
-                <dd>{money(s.profit)}</dd>
+                <dd>{money(report.profit)}</dd>
               </dl>
             </section>
             <section className="panel sales-panel">
               <h2>Balance sheet</h2>
-              <p>All recorded entries · earnings shown separately</p>
+              <p>As of {to} · accumulated earnings shown separately</p>
               <dl className="ops-statement">
                 <dt>Assets</dt>
                 <dd>{money(s.assets)}</dd>
@@ -328,7 +426,7 @@ export default function Business({
           <div className="ops-columns">
             <section className="panel sales-panel">
               <h2>Receivables ageing</h2>
-              <p>Current open documents · ageing on {date}</p>
+              <p>Open documents as of {date}</p>
               <div className="table-scroll">
                 <table>
                   <thead>
@@ -340,7 +438,7 @@ export default function Business({
                     </tr>
                   </thead>
                   <tbody>
-                    {data.sales.invoices
+                    {snapshot.sales.invoices
                       .filter(
                         (i) =>
                           i.state === "posted" &&
@@ -364,7 +462,7 @@ export default function Business({
             </section>
             <section className="panel sales-panel">
               <h2>Payables ageing</h2>
-              <p>Current open bills · ageing on {date}</p>
+              <p>Open bills as of {date}</p>
               <div className="table-scroll">
                 <table>
                   <thead>
@@ -406,6 +504,93 @@ export default function Business({
             </section>
           </div>
           <section className="panel sales-panel">
+            <h2>Product gross contribution</h2>
+            <p>
+              {from} to {to} · invoice revenue less linked stock cost. Excludes
+              unallocated labour, overhead and taxes. Unlinked sales have no
+              captured stock cost.
+            </p>
+            <p>
+              Revenue outside product invoices:{" "}
+              {money(
+                report.revenue -
+                  report.profitByProduct.reduce((n, p) => n + p.revenue, 0n),
+              )}
+              .{" "}
+              {report.cogs !== null && (
+                <>
+                  COGS outside linked product movements:{" "}
+                  {money(
+                    report.cogs -
+                      report.profitByProduct.reduce((n, p) => n + p.cost, 0n),
+                  )}
+                  .
+                </>
+              )}
+            </p>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Net bottles</th>
+                    <th>Revenue</th>
+                    <th>Linked stock cost</th>
+                    <th>Gross contribution</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.profitByProduct.map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.name}</td>
+                      <td>{String(p.quantity)}</td>
+                      <td>{money(p.revenue)}</td>
+                      <td>{money(p.cost)}</td>
+                      <td>{money(p.revenue - p.cost)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section className="panel sales-panel">
+            <h2>Cash movement schedule</h2>
+            <p>
+              Mapped cash, bank and mobile money accounts · {from} to {to}.
+              Internal transfers net to zero. This schedule is not a classified
+              statutory cash flow statement.
+            </p>
+            <p>
+              Opening {money(report.cashOpening)} · Net movement{" "}
+              {money(report.cashMovements.reduce((n, j) => n + j.net, 0n))} ·
+              Closing{" "}
+              {money(
+                report.cashOpening +
+                  report.cashMovements.reduce((n, j) => n + j.net, 0n),
+              )}
+            </p>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Reference</th>
+                    <th>Net GHS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.cashMovements.map((j) => (
+                    <tr key={j.id}>
+                      <td>{j.date}</td>
+                      <td>{j.reference}</td>
+                      <td>{money(j.net)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section className="panel sales-panel">
             <h2>Recent posted journals</h2>
             <div className="table-scroll">
               <table>
@@ -417,7 +602,7 @@ export default function Business({
                   </tr>
                 </thead>
                 <tbody>
-                  {[...data.ledger.journals]
+                  {[...snapshot.ledger.journals]
                     .reverse()
                     .slice(0, 12)
                     .map((j) => (

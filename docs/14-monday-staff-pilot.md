@@ -71,3 +71,7 @@ Automated database tests execute every migration and cover production permission
 Hosted SQL smoke verification ran the actual receive → expense → partial supplier payment → production replay → sale → cancellation → complete reversal cycle under authenticated permissions in an isolated transaction. Stock value was checked at 117 GHS after a synthetic sale, and all ledger balances returned to zero after linked reversals. Production-role snapshots redacted costs/suppliers and denied finance reports. All fixture records were rolled back; no owner-company operational records were created.
 
 Applied migration: `20261227044024_operations_core.sql`. Its local filename matches hosted migration history. Database security/performance/health checks reported no new warnings.
+
+## 27 December readiness update
+
+The [production readiness release](15-production-readiness.md) adds dated reports/charts, bank reconciliation, private receipt attachments, encrypted logical exports and a tested isolated restoration tool, reviewed labour/overhead allocation, quotations, full purchase/production orders, budgets and company details. Its behavior supersedes the corresponding exclusions above. Production posting is still locked; real staff data, statutory review, hosted recovery and acceptance remain outstanding. Staff invitations remain deferred.
