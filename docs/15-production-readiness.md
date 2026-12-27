@@ -51,7 +51,7 @@ The existing Supabase Free-plan warning about [leaked-password protection](https
 
 ## Verification
 
-- 90 unit/database tests pass, executing every migration. Coverage includes historical reversals/AR/AP, absorption and downstream correction guards, exact exports/restoration, reservation/storage RLS, planner conversion/replay, tenant/role isolation and immutable statements.
+- 91 unit/database/CLI tests pass, executing every migration. Coverage includes historical reversals/AR/AP, absorption and downstream correction guards, exact exports/restoration, reservation/storage RLS, planner conversion/replay, tenant/role isolation and immutable statements.
 - 42 desktop/mobile browser checks pass. The production `/caneflow/` build and offline static-shell check pass. Synthetic sessions/API responses are used; disabled hosted test accounts are never reused.
 - Hosted SQL checks passed both the existing connected cycle and new planning, absorption, reconciliation, evidence metadata, exact export and role isolation. Fixtures and temporary memberships were rolled back. Metadata/RLS checks are not a claim of an actual file transfer or hosted restore.
 - Anonymous hosted API checks denied company export and private file download.
@@ -74,6 +74,8 @@ npm ci
 npm run recovery:drill -- /absolute/path/to/backup.caneflow
 ```
 
-Enter the passphrase at the masked terminal prompt. Do not put it in arguments, environment variables, logs or GitHub. The command decrypts only in memory, applies the repository migrations to an isolated temporary PGlite PostgreSQL database, creates synthetic identity placeholders for foreign-key validation, restores company records and reports counts/trial balance/inventory controls/evidence-manifest validation. It never connects to or overwrites a hosted project. Nonzero inventory control differences cause a nonzero exit code for review.
+Use PowerShell 7.1+ and enter the passphrase at the masked prompt. [Read-Host -MaskInput](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/read-host) masks entry and passes its value through standard input; the Node tool never opens an interactive TTY reader. On other systems, use a trusted password manager’s standard-input pipe. PowerShell Read-Host accepts up to 1,022 characters; longer passphrases require a trusted pipe source. Do not put it in arguments, environment variables, logs or GitHub. The command decrypts only in memory, applies the repository migrations to an isolated temporary PGlite PostgreSQL database, creates synthetic identity placeholders for foreign-key validation, restores company records and reports counts/trial balance/inventory controls/evidence-manifest validation. It never connects to or overwrites a hosted project. Nonzero inventory control differences cause a nonzero exit code for review.
 
 Memberships, real Auth identities/credentials, server configuration and other companies are intentionally excluded. Evidence bytes are checked against the manifest but are not uploaded to a hosted Storage service during this drill. A trusted hosted recovery must separately restore those files, explicitly map real identity IDs and apply reviewed memberships; never treat placeholder users as restored sign-in accounts. Recovered company environments default to development. Restoring into a nonempty target or a mismatched schema is rejected.
+
+The end-to-end recovery CLI check decrypts an encrypted synthetic export through its standard-input interface, restores it and exits successfully; an incorrect passphrase exits unsuccessfully without disclosure. This avoids the Windows TTY interaction that stalled embedded PostgreSQL startup.
