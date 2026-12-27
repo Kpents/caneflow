@@ -1,0 +1,254 @@
+.sales-title,
+.sales-toolbar,
+.sales-actions,
+.invoice-brand,
+.invoice-details,
+.receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.sales-title {
+  margin-bottom: 24px;
+}
+.sales-title h1 {
+  margin: 6px 0;
+}
+.sales-title p,
+.sales-panel p,
+.sales-form p,
+.sales-print p {
+  color: var(--muted);
+  line-height: 1.7;
+}
+.sales-panel,
+.sales-form,
+.sales-print {
+  padding: 24px;
+  margin: 20px 0;
+}
+.sales-panel h2,
+.sales-form h2 {
+  margin-bottom: 12px;
+}
+.sales-panel > p {
+  margin: 12px 0;
+}
+.sales-nav,
+.sales-toolbar {
+  margin: 20px 0;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sales-toolbar label,
+.sales-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+.sales-toolbar input,
+.sales-form input,
+.sales-form select,
+.sales-form textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 10px;
+  font: inherit;
+}
+.sales-form fieldset {
+  border: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  padding: 12px 0;
+}
+.sales-wide,
+.sales-lines {
+  grid-column: 1/-1;
+}
+.sales-line {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(70px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  margin: 14px 0;
+}
+.sales-lines h3 {
+  margin: 10px 0;
+}
+.sales-check {
+  flex-direction: row !important;
+  align-items: center;
+}
+.sales-check input {
+  width: auto;
+}
+.sales-actions {
+  justify-content: flex-start;
+  margin: 18px 0;
+}
+.sales-print {
+  max-width: 1000px;
+}
+.invoice-logo {
+  width: 90px;
+  height: 90px;
+}
+.invoice-brand {
+  justify-content: flex-start;
+}
+.invoice-warning {
+  color: var(--green) !important;
+  background: var(--soft);
+  padding: 12px;
+  margin: 18px 0;
+  font-size: 11px;
+  font-weight: 700;
+}
+.invoice-details {
+  align-items: flex-start;
+  margin: 22px 0;
+}
+.invoice-details p,
+.invoice-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.invoice-totals {
+  max-width: 360px;
+  margin: 20px 0 20px auto;
+}
+.invoice-totals p {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.receipt-row {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.sales-workspace .table-scroll {
+  overflow-x: auto;
+}
+.sales-workspace td {
+  max-width: 320px;
+  overflow-wrap: anywhere;
+}
+.sales-workspace button {
+  white-space: nowrap;
+}
+.sales-form fieldset:disabled {
+  opacity: 0.7;
+}
+@media (max-width: 700px) {
+  .sales-panel,
+  .sales-form,
+  .sales-print {
+    padding: 16px;
+  }
+  .sales-form fieldset {
+    grid-template-columns: 1fr;
+  }
+  .sales-line {
+    grid-template-columns: minmax(0, 1fr) 90px;
+  }
+  .sales-line button {
+    grid-column: 1/-1;
+  }
+  .sales-toolbar label {
+    width: 100%;
+  }
+  .sales-form input,
+  .sales-form select,
+  .sales-form textarea {
+    font-size: 16px;
+  }
+  .sales-workspace .accounting-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sales-title h1 {
+    font-size: 26px;
+  }
+}
+@media print {
+  body:has(.sales-print)
+    *:not(:has(.sales-print)):not(.sales-print):not(.sales-print *) {
+    display: none !important;
+  }
+  body:has(.sales-print) *:has(.sales-print) {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    width: auto !important;
+  }
+  .sales-print {
+    position: static;
+    margin: 0 !important;
+    max-width: none;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+    color: black !important;
+  }
+  .sales-print * {
+    color: black !important;
+  }
+  .sales-print .table-scroll {
+    overflow: visible;
+  }
+  .sales-print table {
+    width: 100%;
+    min-width: 0;
+    font-size: 10pt;
+  }
+  .sales-print tr {
+    break-inside: avoid;
+  }
+  .sales-print .invoice-logo {
+    width: 80px;
+    height: 80px;
+  }
+  @page {
+    size: A4;
+    margin: 16mm;
+  }
+}
+.app-update {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  max-width: 360px;
+  padding: 18px;
+  z-index: 100;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 8px 30px #0002;
+  font-size: 12px;
+}
+.app-update p {
+  margin: 10px 0;
+  color: var(--muted);
+  line-height: 1.6;
+}
+@media (max-width: 500px) {
+  .app-update {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+  }
+}

@@ -89,6 +89,316 @@ async function rejects(operation: () => Promise<unknown>, pattern: RegExp) {
     );
   }
 }
+
+const customerId = id(101),
+  productId = id(102),
+  invoiceId = id(103),
+  ar = id(104),
+  revenue = id(105),
+  cash2 = id(106),
+  momo = id(107);
+async function salesCommand(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = company,
+) {
+  const result = await db.query<{ id: string }>(
+    "select public.sales_command($1,$2,$3::jsonb) id",
+    [tenant, key, JSON.stringify(command)],
+  );
+  await db.exec("set constraints all immediate; set constraints all deferred;");
+  return result.rows[0].id;
+}
+const draftCommand = () => ({
+  action: "draft",
+  id: invoiceId,
+  version: 0,
+  customer_id: customerId,
+  date: "2026-12-24",
+  due_date: "2026-12-31",
+  notes: "Synthetic",
+  lines: [{ product_id: productId, quantity: "3" }],
+});
+async function salesSetup() {
+  await db.exec(
+    `reset role; insert into public.accounts(id,company_id,code,name,kind) values('${ar}','${company}','1100','Synthetic receivable','Asset'),('${revenue}','${company}','4010','Synthetic revenue','Revenue'),('${cash2}','${company}','1000','Synthetic cash','Asset'),('${momo}','${company}','1020','Synthetic mobile money','Asset');`,
+  );
+  await asUser(admin);
+  await salesCommand({
+    action: "settings",
+    id: company,
+    receivable: ar,
+    revenue,
+    cash: cash2,
+    bank: cash,
+    mobile_money: momo,
+  });
+  await salesCommand({
+    action: "customer",
+    id: customerId,
+    version: 0,
+    name: "Synthetic customer",
+    email: "",
+    phone: "",
+    address: "",
+    active: true,
+  });
+  await salesCommand({
+    action: "product",
+    id: productId,
+    version: 0,
+    name: "Synthetic juice",
+    sku: "QA-250",
+    size_ml: 250,
+    price: "0.1001",
+    active: true,
+  });
+  await salesCommand(draftCommand());
+}
+describe("Sales subledger database boundary", () => {
+  beforeEach(salesSetup);
+  const postInvoice = () =>
+    salesCommand({ action: "post", id: invoiceId, version: 1 });
+  const receipt = (amount = "0.1", receiptId = randomUUID()) =>
+    salesCommand({
+      action: "receipt",
+      id: receiptId,
+      invoice_id: invoiceId,
+      date: "2026-12-25",
+      amount,
+      method: "mobile_money",
+      reference: `SYN-${receiptId}`,
+    });
+  it("uses exact server prices and does not trust client totals", async () => {
+    const r = await db.query<{
+      v: { invoices: { total: string; lines: { total: string }[] }[] };
+    }>("select public.sales_snapshot($1) v", [company]);
+    expect(r.rows[0].v.invoices[0].total).toBe("0.3003");
+    expect(r.rows[0].v.invoices[0].lines[0].total).toBe("0.3003");
+    expect((await db.query("select * from public.journals")).rows).toHaveLength(
+      0,
+    );
+  });
+  it("replays commands exactly and rejects conflicts and stale drafts", async () => {
+    const key = randomUUID(),
+      cmd = { action: "post", id: invoiceId, version: 1 };
+    expect(await salesCommand(cmd, key)).toBe(await salesCommand(cmd, key));
+    expect((await db.query("select * from public.journals")).rows).toHaveLength(
+      1,
+    );
+    await rejects(
+      () => salesCommand({ ...cmd, version: 2 }, key),
+      /Idempotency/,
+    );
+    await rejects(() => salesCommand(draftCommand()), /changed/);
+    await rejects(
+      () => salesCommand({ action: "post", id: invoiceId }),
+      /version required/,
+    );
+  });
+  it("posts receivable/revenue, partial receipts and complete reversals", async () => {
+    await postInvoice();
+    const receiptId = await receipt();
+    let s = (
+      await db.query<{ v: { invoices: { paid: string }[] } }>(
+        "select public.sales_snapshot($1) v",
+        [company],
+      )
+    ).rows[0].v;
+    expect(s.invoices[0].paid).toBe("0.1000");
+    await rejects(() => receipt("0.2004"), /exceeds/);
+    await rejects(
+      () =>
+        salesCommand({
+          action: "cancel",
+          id: invoiceId,
+          date: "2026-12-26",
+          reason: "Synthetic correction",
+        }),
+      /Reverse all receipts/,
+    );
+    await salesCommand({
+      action: "reverse_receipt",
+      id: receiptId,
+      date: "2026-12-26",
+      reason: "Synthetic correction",
+    });
+    await salesCommand({
+      action: "cancel",
+      id: invoiceId,
+      date: "2026-12-26",
+      reason: "Synthetic correction",
+    });
+    const totals = await db.query<{ debit: string; credit: string }>(
+      "select sum(debit)::text debit,sum(credit)::text credit from public.journal_lines",
+    );
+    expect(totals.rows[0].debit).toBe(totals.rows[0].credit);
+    const balances = await db.query<{ balance: string }>(
+      "select balance from public.trial_balance",
+    );
+    expect(balances.rows.every((r) => Number(r.balance) === 0)).toBe(true);
+  });
+  it("blocks sales staff from finance, product review and cross-company access", async () => {
+    await asUser(sales);
+    await salesCommand({
+      ...draftCommand(),
+      version: 1,
+      notes: "Updated by sales",
+    });
+    await rejects(
+      () => salesCommand({ action: "post", id: invoiceId, version: 2 }),
+      /Not authorized/,
+    );
+    await rejects(
+      () =>
+        salesCommand({
+          action: "product",
+          id: productId,
+          version: 1,
+          name: "Wrong",
+        }),
+      /Not authorized/,
+    );
+    await rejects(
+      () => db.query("select public.sales_snapshot($1)", [otherCompany]),
+      /Not authorized/,
+    );
+    expect((await db.query("select * from public.accounts")).rows).toHaveLength(
+      0,
+    );
+    await rejects(
+      () => db.exec(`update public.sales_invoices set total=1`),
+      /permission denied/,
+    );
+    await asUser(outsider);
+    expect(
+      (await db.query("select * from public.sales_invoices")).rows,
+    ).toHaveLength(0);
+  });
+  it("blocks inactive products, foreign products and noninteger quantities", async () => {
+    await rejects(
+      () =>
+        salesCommand({
+          ...draftCommand(),
+          version: 1,
+          lines: [{ product_id: foreignAccount, quantity: "1" }],
+        }),
+      /Product must/,
+    );
+    await rejects(
+      () =>
+        salesCommand({
+          ...draftCommand(),
+          version: 1,
+          lines: [{ product_id: productId, quantity: "1.5" }],
+        }),
+      /whole bottle/,
+    );
+    await salesCommand({
+      action: "product",
+      id: productId,
+      version: 1,
+      name: "Synthetic juice",
+      sku: "QA-250",
+      size_ml: 250,
+      price: "0.2",
+      active: false,
+    });
+    await rejects(postInvoice, /price changed/);
+  });
+  it("requires an open period and production tax approval", async () => {
+    await db.query("select public.set_period_lock($1,$2,true,$3)", [
+      company,
+      period,
+      "Synthetic lock",
+    ]);
+    await rejects(postInvoice, /open fiscal period/);
+    await db.exec(
+      `reset role;update public.companies set environment='production' where id='${company}'`,
+    );
+    await asUser(admin);
+    await rejects(postInvoice, /development-only/);
+  });
+  it("keeps posted customer/product facts and protects linked journal reversals", async () => {
+    await postInvoice();
+    const i = (
+      await db.query<{ journal_id: string }>(
+        "select journal_id from public.sales_invoices where id=$1",
+        [invoiceId],
+      )
+    ).rows[0];
+    await rejects(
+      () =>
+        db.query("select public.reverse_journal($1,$2,$3,$4,$5)", [
+          company,
+          i.journal_id,
+          randomUUID(),
+          "2026-12-26",
+          "Wrong route",
+        ]),
+      /sales workspace/,
+    );
+    await salesCommand({
+      action: "customer",
+      id: customerId,
+      version: 1,
+      name: "New name",
+      active: true,
+    });
+    expect(
+      (
+        await db.query<{ n: string }>(
+          "select customer_snapshot->>'name' n from public.sales_invoices where id=$1",
+          [invoiceId],
+        )
+      ).rows[0].n,
+    ).toBe("Synthetic customer");
+    await db.exec("reset role;");
+    await rejects(
+      () =>
+        db.exec(
+          `update public.sales_invoices set notes='Changed' where id='${invoiceId}'`,
+        ),
+      /immutable/,
+    );
+  });
+  it("freezes account mappings after posting and prevents receipt backdating", async () => {
+    await postInvoice();
+    await rejects(
+      () =>
+        salesCommand({
+          action: "settings",
+          id: company,
+          receivable: ar,
+          revenue,
+          cash: cash2,
+          bank: cash,
+          mobile_money: momo,
+        }),
+      /freeze/,
+    );
+    await rejects(
+      () =>
+        salesCommand({
+          action: "receipt",
+          id: randomUUID(),
+          invoice_id: invoiceId,
+          amount: "0.1",
+          date: "2026-12-23",
+          method: "cash",
+          reference: "Early",
+        }),
+      /predate/,
+    );
+  });
+  it("supports empty customer/product setup and rejects anonymous snapshots", async () => {
+    await db.exec("set local role anon;");
+    await rejects(
+      () => db.query("select public.sales_snapshot($1)", [company]),
+      /permission denied/,
+    );
+  });
+});
 describe("PostgreSQL accounting boundary (PGlite, not a hosted Supabase project)", () => {
   it("returns a consistent string-valued snapshot only to authorized finance members", async () => {
     await post();

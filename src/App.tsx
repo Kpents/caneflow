@@ -51,6 +51,8 @@ import { supabase, authCallbackPending } from "./lib/supabase";
 import { Logo } from "./components/Logo";
 import Accounting from "./features/accounting/Accounting";
 import Workspace from "./features/workspace/Workspace";
+import { SalesLanding } from "./features/sales/Sales";
+import { AppUpdate } from "./components/AppUpdate";
 
 const modules = [
   { name: "Overview", path: "/", icon: LayoutDashboard, phase: 1 },
@@ -121,6 +123,7 @@ export default function App() {
   const isWorkspace = location.pathname === "/workspace";
   return (
     <div className={`app ${collapsed ? "collapsed" : ""}`}>
+      <AppUpdate />
       <a
         href="#main"
         className="skip"
@@ -175,7 +178,7 @@ export default function App() {
             <NavLink key={path} to={path} end title={name}>
               <Icon size={19} />
               <span className="nav-label">{name}</span>
-              {phase > 2 && (
+              {phase > 2 && path !== "/sales" && (
                 <span
                   aria-hidden="true"
                   className="nav-label phase-dot"
@@ -271,13 +274,17 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Dashboard onAction={setNotice} />} />
             <Route path="/accounting" element={<Accounting />} />
-            {modules.slice(2).map((m) => (
-              <Route
-                key={m.path}
-                path={m.path}
-                element={<Planned name={m.name} phase={m.phase} />}
-              />
-            ))}
+            <Route path="/sales" element={<SalesLanding />} />
+            {modules
+              .slice(2)
+              .filter((m) => m.path !== "/sales")
+              .map((m) => (
+                <Route
+                  key={m.path}
+                  path={m.path}
+                  element={<Planned name={m.name} phase={m.phase} />}
+                />
+              ))}
             <Route
               path="/workspace"
               element={
@@ -299,7 +306,7 @@ export default function App() {
               <span>· Business management by SoCane</span>
             </span>
             <span>
-              Phase 2 preview <i /> All amounts in GHS
+              Development preview <i /> All amounts in GHS
             </span>
           </footer>
         </main>
