@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useSearchParams } from "react-router-dom";
 import type { Session } from "@supabase/supabase-js";
 import {
   ArrowRight,
@@ -12,6 +12,8 @@ import { supabase } from "../../lib/supabase";
 import { Logo } from "../../components/Logo";
 import { Button } from "../../components/ui/button";
 import Accounting from "../accounting/Accounting";
+import Sales from "../sales/Sales";
+import { connectSales } from "../sales/api";
 import {
   connectAccounting,
   loadCompanies,
@@ -169,6 +171,8 @@ function SignIn({ onNotice }: { onNotice: (value: string) => void }) {
   );
 }
 function CompanyWorkspace({ session }: { session: Session }) {
+  const [params, setParams] = useSearchParams();
+  const salesView = params.get("view") === "sales";
   const [companies, setCompanies] = useState<CompanyAccess[]>([]);
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(true);
@@ -213,6 +217,10 @@ function CompanyWorkspace({ session }: { session: Session }) {
   const company = companies.find((c) => c.id === selected);
   const connection = useMemo(
     () => (company ? connectAccounting(supabase!, company) : undefined),
+    [company],
+  );
+  const salesConnection = useMemo(
+    () => (company ? connectSales(supabase!, company.id) : undefined),
     [company],
   );
   return (
@@ -279,7 +287,32 @@ function CompanyWorkspace({ session }: { session: Session }) {
               ))}
             </select>
           </label>
-          {company && ["administrator", "accountant"].includes(company.role) ? (
+          <div className="sales-nav" aria-label="Workspace modules">
+            <Button
+              variant={!salesView ? "default" : "outline"}
+              onClick={() => setParams({})}
+            >
+              Accounting workspace
+            </Button>
+            <Button
+              variant={salesView ? "default" : "outline"}
+              onClick={() => setParams({ view: "sales" })}
+            >
+              Sales workspace
+            </Button>
+          </div>
+          {salesView &&
+          company &&
+          salesConnection &&
+          ["administrator", "accountant", "sales"].includes(company.role) ? (
+            <Sales
+              key={`${company.id}-${company.role}`}
+              company={company}
+              connection={salesConnection}
+            />
+          ) : !salesView &&
+            company &&
+            ["administrator", "accountant"].includes(company.role) ? (
             <Accounting
               key={`${company.id}-${company.role}`}
               connection={connection}
@@ -287,11 +320,11 @@ function CompanyWorkspace({ session }: { session: Session }) {
           ) : (
             <section className="panel planned">
               <LockKeyhole size={28} />
-              <h1>Accounting access restricted</h1>
+              <h1>{salesView ? "Sales" : "Accounting"} access restricted</h1>
               <p>
                 Your {company?.role} role does not have permission to view or
-                post accounting records. These permissions are enforced by the
-                database.
+                post {salesView ? "sales" : "accounting"} records. These
+                permissions are enforced by the database.
               </p>
             </section>
           )}

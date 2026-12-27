@@ -1,6 +1,6 @@
 # CaneFlow
 
-Business management by SoCane. Branded application shell and Phase 2 accounting foundation with explicitly synthetic demonstration data.
+Business management by SoCane. Branded application shell, connected development accounting and a staff-maintained sales workspace.
 
 [Live demo](https://kpents.github.io/caneflow/) · [GitHub repository](https://github.com/Kpents/caneflow) · [Hosting and development workflow](docs/11-github-hosting.md)
 
@@ -11,6 +11,8 @@ npm run dev
 
 For local Supabase settings, copy `.env.example` to `.env.local` and use the project URL and frontend publishable key. Without them, the public demo works and sign-in clearly reports missing setup. Never put a secret/service-role key in frontend settings.
 The hosted deployment now connects to the isolated `caneflow-dev` backend. Use **Sign in** for company membership and saved development accounting. Public **Accounting** remains a separate in-memory demo. Read [connected accounting and validation](docs/12-connected-accounting.md) for current behavior and limits.
+
+Use **Sales workspace** after sign-in for customer records, reviewed product prices, invoice drafts, development posting and receipts. The public [SoCane menu](https://socanejuicegh.lovable.app/#menu) supplied 84 inactive product variants for staff review; no customers or financial balances were invented. Start with the [sales setup guide](docs/13-sales-workspace.md). Tax calculations and production posting are not enabled.
 
 ```sh
 npm run build
