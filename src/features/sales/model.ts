@@ -59,6 +59,7 @@ export interface Settings {
   mobile_money: string;
 }
 export interface SalesState {
+  inventory_enabled?: boolean;
   customers: Customer[];
   products: Product[];
   invoices: Invoice[];

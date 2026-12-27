@@ -53,6 +53,7 @@ import Accounting from "./features/accounting/Accounting";
 import Workspace from "./features/workspace/Workspace";
 import { SalesLanding } from "./features/sales/Sales";
 import { AppUpdate } from "./components/AppUpdate";
+import { OperationsLanding } from "./features/operations/Operations";
 
 const modules = [
   { name: "Overview", path: "/", icon: LayoutDashboard, phase: 1 },
@@ -178,15 +179,22 @@ export default function App() {
             <NavLink key={path} to={path} end title={name}>
               <Icon size={19} />
               <span className="nav-label">{name}</span>
-              {phase > 2 && path !== "/sales" && (
-                <span
-                  aria-hidden="true"
-                  className="nav-label phase-dot"
-                  title={`Planned for Phase ${phase}`}
-                >
-                  ·
-                </span>
-              )}
+              {phase > 2 &&
+                ![
+                  "/sales",
+                  "/purchases",
+                  "/inventory",
+                  "/manufacturing",
+                  "/reports",
+                ].includes(path) && (
+                  <span
+                    aria-hidden="true"
+                    className="nav-label phase-dot"
+                    title={`Planned for Phase ${phase}`}
+                  >
+                    ·
+                  </span>
+                )}
             </NavLink>
           ))}
         </nav>
@@ -275,9 +283,34 @@ export default function App() {
             <Route path="/" element={<Dashboard onAction={setNotice} />} />
             <Route path="/accounting" element={<Accounting />} />
             <Route path="/sales" element={<SalesLanding />} />
+            <Route
+              path="/purchases"
+              element={<OperationsLanding view="purchases" />}
+            />
+            <Route
+              path="/inventory"
+              element={<OperationsLanding view="inventory" />}
+            />
+            <Route
+              path="/manufacturing"
+              element={<OperationsLanding view="production" />}
+            />
+            <Route
+              path="/reports"
+              element={<OperationsLanding view="reports" />}
+            />
             {modules
               .slice(2)
-              .filter((m) => m.path !== "/sales")
+              .filter(
+                (m) =>
+                  ![
+                    "/sales",
+                    "/purchases",
+                    "/inventory",
+                    "/manufacturing",
+                    "/reports",
+                  ].includes(m.path),
+              )
               .map((m) => (
                 <Route
                   key={m.path}

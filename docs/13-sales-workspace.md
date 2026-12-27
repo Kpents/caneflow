@@ -1,5 +1,7 @@
 # Sales workspace
 
+This documents the first connected sales release. The [Monday staff pilot](14-monday-staff-pilot.md) adds optional operational setup, stock-linked sales/COGS and updated report boundaries; use that guide for the current pilot.
+
 The signed-in workspace now includes **Sales workspace**, with customer maintenance, product and price review, versioned invoice drafts, controlled posting, receipts, reversals and a printable development invoice. `/sales` is a public reference page; it never exposes company customer or invoice records.
 
 ## Staff setup

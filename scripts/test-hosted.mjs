@@ -209,7 +209,7 @@ try {
       viewport: { width: 1280, height: 900 },
     });
     const page = await context.newPage();
-    await page.goto(base + "#/workspace");
+    await page.goto(base + "#/workspace?view=accounting");
     await page.getByRole("button", { name: "Password", exact: true }).click();
     const user = cfg.users.find((u) => u.label === label);
     await page
