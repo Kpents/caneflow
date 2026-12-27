@@ -52,7 +52,7 @@ The existing Supabase Free-plan warning about [leaked-password protection](https
 ## Verification
 
 - 91 unit/database/CLI tests pass, executing every migration. Coverage includes historical reversals/AR/AP, absorption and downstream correction guards, exact exports/restoration, reservation/storage RLS, planner conversion/replay, tenant/role isolation and immutable statements.
-- 42 desktop/mobile browser checks pass. The production `/caneflow/` build and offline static-shell check pass. Synthetic sessions/API responses are used; disabled hosted test accounts are never reused.
+- 44 desktop/mobile browser checks pass. The production `/caneflow/` build and offline static-shell check pass. Synthetic sessions/API responses are used; disabled hosted test accounts are never reused.
 - Hosted SQL checks passed both the existing connected cycle and new planning, absorption, reconciliation, evidence metadata, exact export and role isolation. Fixtures and temporary memberships were rolled back. Metadata/RLS checks are not a claim of an actual file transfer or hosted restore.
 - Anonymous hosted API checks denied company export and private file download.
 - Hosted development company remained empty of journals/operational records after verification. The private receipt bucket enforces its file-size/type limits.
@@ -65,7 +65,7 @@ After signing in, use **Planning & finance tools** to choose quotations, purchas
 
 Start planning documents as drafts, review them, then issue. An issued quotation converts to an invoice **draft** for review. Purchase/production order conversion records the entire actual receipt/output; fill batch codes and expiry first. These actions record facts and do not initiate a payment or send email.
 
-For backup, administrators choose **Recovery & export**, enter and confirm a passphrase of at least 16 characters, and download the `.caneflow` file. Keep the passphrase separately; it is never stored. Finish pending evidence reservations before exporting. The browser export supports up to 50 MB of completed evidence and 50,000 rows per table.
+For backup, administrators choose **Recovery & export**, enter and confirm a passphrase of at least 16 characters, and download the `.caneflow` file. Keep the passphrase separately; it is never stored. Finish pending evidence reservations before exporting. After reloading a tab, use **Resume** beside a pending receipt and reselect the original file; its reserved filename, type and size must match. The browser export supports up to 50 MB of completed evidence and 50,000 rows per table.
 
 From the repository root on a trusted maintainer machine:
 
