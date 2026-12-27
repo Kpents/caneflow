@@ -11,6 +11,13 @@ import {
 import { supabase } from "../../lib/supabase";
 import { Logo } from "../../components/Logo";
 import { Button } from "../../components/ui/button";
+import Planning from "../launch/Planning";
+import { connectPlanning, type DocumentKind } from "../launch/planning-api";
+import Recovery from "../launch/Recovery";
+import Evidence from "../launch/Evidence";
+import { connectEvidence } from "../launch/evidence-api";
+import FinanceTools from "../launch/FinanceTools";
+import { connectLaunch } from "../launch/api";
 import Accounting from "../accounting/Accounting";
 import Sales from "../sales/Sales";
 import { connectSales } from "../sales/api";
@@ -240,8 +247,69 @@ function CompanyWorkspace({ session }: { session: Session }) {
     () => (company ? connectOperations(supabase!, company.id) : undefined),
     [company],
   );
+  const planningConnection = useMemo(
+    () => (company ? connectPlanning(supabase!, company.id) : undefined),
+    [company],
+  );
+  const evidenceConnection = useMemo(
+    () => (company ? connectEvidence(supabase!, company.id) : undefined),
+    [company],
+  );
+  const launchConnection = useMemo(
+    () => (company ? connectLaunch(supabase!, company.id) : undefined),
+    [company],
+  );
   const finance =
     !!company && ["administrator", "accountant"].includes(company.role);
+  const availableViews = finance
+    ? [
+        "overview",
+        "accounting",
+        "sales",
+        "purchases",
+        "inventory",
+        "production",
+        "reports",
+        "quotation",
+        "purchase_order",
+        "production_order",
+        "budget",
+        "reconciliation",
+        "evidence",
+        "company",
+        ...(company?.role === "administrator" ? ["setup", "recovery"] : []),
+      ]
+    : company?.role === "sales"
+      ? ["sales", "quotation"]
+      : company?.role === "production"
+        ? ["inventory", "production", "production_order"]
+        : company?.role === "inventory"
+          ? ["inventory"]
+          : [];
+  const advancedViews = [
+    "quotation",
+    "purchase_order",
+    "production_order",
+    "budget",
+    "reconciliation",
+    "evidence",
+    "company",
+    "setup",
+    "recovery",
+  ];
+  const viewLabels: Record<string, string> = {
+    overview: "Live overview",
+    production: "Production workspace",
+    quotation: "Quotations",
+    purchase_order: "Purchase orders",
+    production_order: "Production orders",
+    budget: "Budgets vs actual",
+    reconciliation: "Bank reconciliation",
+    evidence: "Receipts & attachments",
+    company: "Company details",
+    setup: "Operational setup",
+    recovery: "Recovery & export",
+  };
   return (
     <>
       <div className="workspace-bar">
@@ -307,44 +375,96 @@ function CompanyWorkspace({ session }: { session: Session }) {
             </select>
           </label>
           <div className="sales-nav" aria-label="Workspace modules">
-            {(finance
-              ? [
-                  "overview",
-                  "accounting",
-                  "sales",
-                  "purchases",
-                  "inventory",
-                  "production",
-                  "reports",
-                  ...(company?.role === "administrator" ? ["setup"] : []),
-                ]
-              : company?.role === "sales"
-                ? ["sales"]
-                : company?.role === "production"
-                  ? ["inventory", "production"]
-                  : company?.role === "inventory"
-                    ? ["inventory"]
-                    : []
-            ).map((v) => (
-              <Button
-                key={v}
-                variant={view === v ? "default" : "outline"}
-                onClick={() => setParams({ view: v })}
-              >
-                {v === "overview"
-                  ? "Live overview"
-                  : v === "production"
-                    ? "Production workspace"
-                    : v === "setup"
-                      ? "Operational setup"
-                      : v[0].toUpperCase() + v.slice(1) + " workspace"}
-              </Button>
-            ))}
+            {availableViews
+              .filter((v) => !advancedViews.includes(v))
+              .map((v) => (
+                <Button
+                  key={v}
+                  variant={view === v ? "default" : "outline"}
+                  onClick={() => setParams({ view: v })}
+                >
+                  {viewLabels[v] ??
+                    v[0].toUpperCase() + v.slice(1) + " workspace"}
+                </Button>
+              ))}
           </div>
+          {availableViews.some((v) => advancedViews.includes(v)) && (
+            <label className="workspace-tools">
+              Planning & finance tools
+              <select
+                aria-label="Planning & finance tools"
+                value={advancedViews.includes(view) ? view : ""}
+                onChange={(e) => {
+                  if (e.target.value) setParams({ view: e.target.value });
+                }}
+              >
+                <option value="">Choose a tool</option>
+                {availableViews
+                  .filter((v) => advancedViews.includes(v))
+                  .map((v) => (
+                    <option key={v} value={v}>
+                      {viewLabels[v]}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           {company &&
+          planningConnection &&
           operationsConnection &&
-          finance &&
-          ["overview", "reports"].includes(view) ? (
+          salesConnection &&
+          [
+            "quotation",
+            "purchase_order",
+            "production_order",
+            "budget",
+          ].includes(view) &&
+          (finance ||
+            (company.role === "sales" && view === "quotation") ||
+            (company.role === "production" && view === "production_order")) ? (
+            <Planning
+              key={company.id + company.role + view}
+              connection={planningConnection}
+              operations={operationsConnection}
+              sales={salesConnection}
+              kind={view as DocumentKind}
+            />
+          ) : company &&
+            evidenceConnection &&
+            view === "recovery" &&
+            company.role === "administrator" ? (
+            <Recovery
+              key={company.id + company.role}
+              client={supabase!}
+              company={company.id}
+              evidence={evidenceConnection}
+            />
+          ) : company &&
+            evidenceConnection &&
+            operationsConnection &&
+            finance &&
+            view === "evidence" ? (
+            <Evidence
+              key={company.id + company.role}
+              connection={evidenceConnection}
+              operations={operationsConnection}
+            />
+          ) : company &&
+            launchConnection &&
+            operationsConnection &&
+            finance &&
+            ["reconciliation", "company"].includes(view) ? (
+            <FinanceTools
+              key={company.id + company.role + view}
+              connection={launchConnection}
+              operations={operationsConnection}
+              admin={company.role === "administrator"}
+              view={view as "reconciliation" | "company"}
+            />
+          ) : company &&
+            operationsConnection &&
+            finance &&
+            ["overview", "reports"].includes(view) ? (
             <Business
               key={company.id + "-" + company.role + "-" + view}
               connection={operationsConnection}

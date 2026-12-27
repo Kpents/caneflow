@@ -1,3 +1,4 @@
+import { storageStub } from "./storage-stub";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -47,6 +48,7 @@ beforeAll(async () => {
   await db.exec(
     `create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth,public to anon,authenticated;grant execute on function auth.uid() to anon,authenticated;`,
   );
+  await db.exec(storageStub);
   for (const f of readdirSync("supabase/migrations")
     .filter((x) => x.endsWith(".sql"))
     .sort())
@@ -642,4 +644,477 @@ describe("Connected pilot operational integrity", () => {
       /cannot change/,
     );
   });
+});
+it("allocates recorded labour and overhead once, flows absorbed costs to COGS, and protects reversals", async () => {
+  await opening();
+  const batch = await make(),
+    expense = await cmd({
+      action: "expense",
+      id: randomUUID(),
+      date: "2026-12-24",
+      due_date: "2026-12-31",
+      reference: "Synthetic labour bill",
+      supplier_id: supplier,
+      expense_account: accounts.expense,
+      amount: "8",
+    });
+  const key = randomUUID(),
+    allocation = {
+      action: "cost_allocation",
+      id: randomUUID(),
+      date: "2026-12-25",
+      reference: "Synthetic absorbed labour",
+      expense_id: expense,
+      batch_id: batch,
+      category: "labour",
+      amount: "8",
+    };
+  await cmd(allocation, key);
+  await cmd(allocation, key);
+  let s = await snap();
+  expect(s.operations.lots.find((l: any) => l.event_id === batch).value).toBe(
+    "12.0000",
+  );
+  await rejected(
+    () =>
+      cmd({
+        ...allocation,
+        id: randomUUID(),
+        reference: "Too much",
+        amount: "1",
+      }),
+    /exceeds/,
+  );
+  await rejected(
+    () =>
+      cmd({
+        action: "reverse",
+        id: randomUUID(),
+        event_id: batch,
+        date: "2026-12-25",
+        reference: "Reverse",
+        reason: "Synthetic correction",
+      }),
+    /allocations/,
+  );
+  await rejected(
+    () =>
+      cmd({
+        action: "reverse",
+        id: randomUUID(),
+        event_id: expense,
+        date: "2026-12-25",
+        reference: "Reverse",
+        reason: "Synthetic correction",
+      }),
+    /allocations/,
+  );
+  const { reportAt } = await import("../src/features/operations/reports");
+  const { parseSnapshot } = await import("../src/features/accounting/api");
+  const { parseSales } = await import("../src/features/sales/model");
+  const { parseOperations, summarize } =
+    await import("../src/features/operations/model");
+  const business = {
+    ledger: parseSnapshot(s.ledger),
+    sales: parseSales(s.sales),
+    operations: parseOperations(s.operations),
+  };
+  const before = reportAt(business, "2026-12-01", "2026-12-24");
+  expect(summarize(before.snapshot).stockValue).toBe(900000n);
+  expect(before.expenses).toBe(80000n);
+  const after = reportAt(business, "2026-12-25", "2026-12-25");
+  expect(summarize(after.snapshot).stockValue).toBe(980000n);
+  expect(after.expenses).toBe(-80000n);
+  expect(summarize(after.snapshot).balanceDifference).toBe(0n);
+  await sale({
+    action: "draft",
+    id: invoice,
+    version: 0,
+    customer_id: customer,
+    date: "2026-12-25",
+    due_date: "2026-12-31",
+    lines: [{ product_id: product, quantity: "3" }],
+  });
+  await post();
+  s = await snap();
+  expect(
+    s.operations.lots.find((l: any) => l.event_id === batch).remaining_value,
+  ).toBe("3.0000");
+  await rejected(
+    () =>
+      cmd({
+        action: "reverse",
+        id: randomUUID(),
+        event_id: allocation.id,
+        date: "2026-12-25",
+        reference: "Reverse",
+        reason: "Synthetic correction",
+      }),
+    /used/,
+  );
+  await sale({
+    action: "cancel",
+    id: invoice,
+    version: 2,
+    date: "2026-12-26",
+    reason: "Synthetic cancellation",
+  });
+  await cmd({
+    action: "reverse",
+    id: randomUUID(),
+    event_id: allocation.id,
+    date: "2026-12-26",
+    reference: "Reverse",
+    reason: "Synthetic correction",
+  });
+  s = await snap();
+  expect(s.operations.lots.find((l: any) => l.event_id === batch).value).toBe(
+    "4.0000",
+  );
+  await user(production);
+  await rejected(
+    () => cmd({ ...allocation, id: randomUUID() }),
+    /Not authorized/,
+  );
+});
+it("restores a connected manufacturing and sales cycle with request replay and audit records", async () => {
+  await opening();
+  await make();
+  await draft();
+  await post();
+  await sale({
+    action: "receipt",
+    id: randomUUID(),
+    invoice_id: invoice,
+    date: "2026-12-25",
+    amount: "10",
+    method: "bank",
+    reference: "Synthetic recovery receipt",
+  });
+  const exported = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  exported.files = [];
+  const { recoveryTarget } = await import("./recovery-fixture");
+  const { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin]);
+  try {
+    const result = await restoreCompany(target, exported);
+    expect(result.inventoryReconciled).toBe(true);
+    expect(result.stockValue).toBe("87.0000");
+    expect(result.counts.sales_requests).toBeGreaterThan(0);
+    expect(result.counts.audit_events).toBeGreaterThan(0);
+    expect(
+      (await target.query("select amount::text from public.sales_receipts"))
+        .rows[0].amount,
+    ).toBe("10.0000");
+  } finally {
+    await target.close();
+  }
+});
+it("reports historical invoice and supplier balances using receipt and reversal posting dates", async () => {
+  const bill = await cmd({
+    action: "expense",
+    id: randomUUID(),
+    date: "2026-12-24",
+    due_date: "2026-12-31",
+    reference: "Synthetic historical bill",
+    supplier_id: supplier,
+    expense_account: accounts.expense,
+    amount: "20",
+  });
+  const payment = await cmd({
+    action: "payment",
+    id: randomUUID(),
+    date: "2026-12-25",
+    reference: "Synthetic historical payment",
+    document_id: bill,
+    amount: "5",
+    method: "bank",
+  });
+  await opening();
+  await make();
+  await draft();
+  await post();
+  const receipt = randomUUID();
+  await sale({
+    action: "receipt",
+    id: receipt,
+    invoice_id: invoice,
+    date: "2026-12-25",
+    amount: "10",
+    method: "bank",
+    reference: "Synthetic historical receipt",
+  });
+  await sale({
+    action: "reverse_receipt",
+    id: receipt,
+    date: "2026-12-26",
+    reason: "Synthetic reversal",
+  });
+  await cmd({
+    action: "reverse",
+    id: randomUUID(),
+    event_id: payment,
+    date: "2026-12-26",
+    reference: "Reverse",
+    reason: "Synthetic reversal",
+  });
+  const s = await snap();
+  const { parseSnapshot } = await import("../src/features/accounting/api"),
+    { parseSales } = await import("../src/features/sales/model"),
+    { parseOperations, summarize } =
+      await import("../src/features/operations/model"),
+    { reportAt } = await import("../src/features/operations/reports");
+  const b = {
+    ledger: parseSnapshot(s.ledger),
+    sales: parseSales(s.sales),
+    operations: parseOperations(s.operations),
+  };
+  expect(
+    summarize(reportAt(b, "2026-12-01", "2026-12-24").snapshot),
+  ).toMatchObject({ ar: 600000n, ap: 200000n });
+  expect(
+    summarize(reportAt(b, "2026-12-25", "2026-12-25").snapshot),
+  ).toMatchObject({ ar: 500000n, ap: 150000n });
+  expect(
+    summarize(reportAt(b, "2026-12-26", "2026-12-26").snapshot),
+  ).toMatchObject({ ar: 600000n, ap: 200000n });
+});
+async function plan(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.planning_command($1,$2,$3::jsonb) id",
+      [tenant, key, JSON.stringify(command)],
+    )
+  ).rows[0].id;
+}
+const planDraft = (kind: string, overrides: Record<string, unknown> = {}) => ({
+  action: "save",
+  kind,
+  id: randomUUID(),
+  version: 0,
+  reference: "Synthetic plan " + randomUUID(),
+  date: "2026-12-24",
+  valid_until: "2099-12-31",
+  notes: "Synthetic reviewed plan",
+  ...overrides,
+});
+it("issues a quotation and converts exactly once to an unposted invoice draft", async () => {
+  const d = planDraft("quotation", {
+    party_id: customer,
+    lines: [{ product_id: product, quantity: "2" }],
+  });
+  await plan(d);
+  await plan({ action: "issue", id: d.id, kind: d.kind, version: 1 });
+  const key = randomUUID(),
+    conversion = {
+      action: "convert",
+      id: d.id,
+      kind: d.kind,
+      version: 2,
+      result_id: invoice,
+      date: "2026-12-24",
+      due_date: "2026-12-31",
+    };
+  await plan(conversion, key);
+  await plan(conversion, key);
+  const s = await snap();
+  expect(s.sales.invoices).toHaveLength(1);
+  expect(s.sales.invoices[0]).toMatchObject({
+    state: "draft",
+    total: "40.0000",
+  });
+  expect(s.ledger.journals).toHaveLength(0);
+  await rejected(
+    () => plan({ ...conversion, result_id: randomUUID() }),
+    /changed/,
+  );
+  await user(sales);
+  expect(
+    (await db.query<{ s: any }>("select public.planning_snapshot($1) s", [c]))
+      .rows[0].s,
+  ).toHaveLength(1);
+  await rejected(
+    () => plan(planDraft("budget", { lines: [] })),
+    /role not authorized/,
+  );
+});
+it("requires a reviewed replacement if a quoted product price changes", async () => {
+  const d = planDraft("quotation", {
+    party_id: customer,
+    lines: [{ product_id: product, quantity: "2" }],
+  });
+  await plan(d);
+  await plan({ action: "issue", id: d.id, kind: d.kind, version: 1 });
+  await sale({
+    action: "product",
+    id: product,
+    version: 1,
+    name: "Synthetic juice",
+    sku: "SYN-250",
+    size_ml: 250,
+    price: "25",
+    active: true,
+  });
+  await rejected(
+    () =>
+      plan({
+        action: "convert",
+        id: d.id,
+        kind: d.kind,
+        version: 2,
+        result_id: invoice,
+        date: "2026-12-24",
+        due_date: "2026-12-31",
+      }),
+    /price changed/,
+  );
+});
+it("receives a whole issued purchase order atomically with actual cost variance", async () => {
+  const d = planDraft("purchase_order", {
+    party_id: supplier,
+    lines: [{ item_id: raw, quantity: "2", unit_cost: "2" }],
+  });
+  await plan(d);
+  await plan({ action: "issue", id: d.id, kind: d.kind, version: 1 });
+  const key = randomUUID(),
+    command = {
+      action: "convert",
+      kind: d.kind,
+      id: d.id,
+      version: 2,
+      result_id: randomUUID(),
+      date: "2026-12-24",
+      due_date: "2026-12-31",
+      reference: "SYN-PO-RECEIPT",
+      notes: "Reviewed supplier cost change",
+      lines: [
+        {
+          item_id: raw,
+          quantity: "2",
+          unit_cost: "3",
+          lot: "SYN-PO-LOT",
+          expiry: "2026-12-31",
+        },
+      ],
+    };
+  await plan(command, key);
+  await plan(command, key);
+  const s = await snap();
+  expect(s.operations.lots).toHaveLength(1);
+  expect(s.operations.lots[0].value).toBe("6.0000");
+  expect(s.operations.events[0].amount).toBe("6.0000");
+  expect(
+    (await db.query<{ s: any }>("select public.planning_snapshot($1) s", [c]))
+      .rows[0].s[0].state,
+  ).toBe("converted");
+});
+it("rolls back order conversion when a receipt has invalid or duplicate batch data", async () => {
+  await opening();
+  const d = planDraft("purchase_order", {
+    party_id: supplier,
+    lines: [{ item_id: raw, quantity: "2", unit_cost: "2" }],
+  });
+  await plan(d);
+  await plan({ action: "issue", id: d.id, kind: d.kind, version: 1 });
+  await rejected(
+    () =>
+      plan({
+        action: "convert",
+        kind: d.kind,
+        id: d.id,
+        version: 2,
+        result_id: randomUUID(),
+        date: "2026-12-24",
+        due_date: "2026-12-31",
+        reference: "SYN-PO-BAD",
+        lines: [
+          {
+            item_id: raw,
+            quantity: "2",
+            unit_cost: "2",
+            lot: "SYN-RAW-LOT",
+            expiry: "2026-12-31",
+          },
+        ],
+      }),
+    /unique/,
+  );
+  expect(
+    (await db.query<{ s: any }>("select public.planning_snapshot($1) s", [c]))
+      .rows[0].s[0].state,
+  ).toBe("issued");
+  expect((await snap()).operations.events).toHaveLength(1);
+});
+it("production workers complete an issued production order with reviewed actual consumption", async () => {
+  await opening();
+  await user(production);
+  const d = planDraft("production_order", { recipe_id: recipe, quantity: "4" });
+  await plan(d);
+  await plan({ action: "issue", id: d.id, kind: d.kind, version: 1 });
+  const completion = {
+    action: "convert",
+    kind: d.kind,
+    id: d.id,
+    version: 2,
+    result_id: randomUUID(),
+    date: "2026-12-24",
+    reference: "SYN-ORDER-BATCH",
+    output_quantity: "4",
+    lot: "SYN-ORDER-LOT",
+    expiry: "2026-12-31",
+    inputs: [
+      { item_id: raw, quantity: "1" },
+      { item_id: pack, quantity: "4" },
+    ],
+    notes: "Actual reviewed output",
+  };
+  await rejected(
+    () => plan({ ...completion, output_quantity: "3" }),
+    /planned quantity/,
+  );
+  await plan(completion);
+  const state = (
+    await db.query<{ s: any }>("select public.operation_snapshot($1) s", [c])
+  ).rows[0].s;
+  expect(
+    state.lots.find((l: any) => l.code === "SYN-ORDER-LOT").remaining,
+  ).toBe("4.0000");
+  expect(
+    state.lots.find((l: any) => l.code === "SYN-ORDER-LOT").value,
+  ).toBeNull();
+});
+it("budgets remain nonposting reviewed documents and enforce role, version and tenant boundaries", async () => {
+  const d = planDraft("budget", {
+    lines: [
+      { account_id: accounts.revenue, amount: "120" },
+      { account_id: accounts.expense, amount: "20" },
+    ],
+  });
+  await plan(d);
+  await rejected(() => plan({ ...d, version: 0 }), /changed/);
+  await plan({ action: "issue", id: d.id, kind: d.kind, version: 1 });
+  await rejected(() => plan({ ...d, version: 2 }), /Only drafts/);
+  await rejected(
+    () => plan({ ...d, id: randomUUID() }, randomUUID(), other),
+    /Not authorized/,
+  );
+  await rejected(
+    () =>
+      db.exec(
+        `update public.business_documents set notes='bad' where id='${d.id}'`,
+      ),
+    /permission denied/,
+  );
+  expect((await snap()).ledger.journals).toHaveLength(0);
+  await user(production);
+  expect(
+    (await db.query<{ s: any }>("select public.planning_snapshot($1) s", [c]))
+      .rows[0].s,
+  ).toHaveLength(0);
 });

@@ -321,7 +321,7 @@ test("live overview and report CSV derive from a connected snapshot", async ({
     .getByRole("button", { name: "Export report CSV", exact: true })
     .click();
   expect((await download).suggestedFilename()).toBe(
-    "caneflow-pilot-report.csv",
+    "caneflow-financial-report.csv",
   );
   expect(
     await page.evaluate(

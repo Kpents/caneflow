@@ -31,6 +31,7 @@ type Kind =
   | "recipe"
   | "purchase"
   | "expense"
+  | "cost_allocation"
   | "payment"
   | "opening"
   | "waste"
@@ -171,7 +172,8 @@ export default function Operations({
             Enter reviewed staff data. Stock is costed by the actual lots
             consumed, using earliest expiry first. Posting is online-only and
             creates ledger entries. Record stock chronologically; production
-            costs currently include materials and packaging only.
+            costs include material and packaging costs plus any recorded labour
+            or overhead allocations.
           </p>
         </div>
       </div>
@@ -257,6 +259,15 @@ export default function Operations({
                 >
                   Add recipe
                 </Button>
+                {finance && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => open("cost_allocation")}
+                  >
+                    Allocate labour / overhead
+                  </Button>
+                )}
               </>
             )}
             {view === "setup" && company.role === "administrator" && (
@@ -692,7 +703,7 @@ export default function Operations({
               </section>
               <EventHistory
                 data={data}
-                kinds={["production"]}
+                kinds={["production", "cost_allocation"]}
                 busy={busy}
                 onReverse={
                   finance ? (e) => open("reverse", undefined, e) : undefined
@@ -727,8 +738,9 @@ export default function Operations({
               </dl>
               <p>
                 For the pilot use one stock location, actual lot costs and
-                material/packaging production costs. Labour allocation,
-                transfers, purchase orders and attachments are later work.
+                material/packaging costs. Allocate reviewed labour or overhead
+                expense bills before using finished stock. Transfers and
+                multi-location stock remain later work.
               </p>
             </section>
           )}
@@ -790,6 +802,25 @@ function EventHistory({
                       {e.detail.inbound?.[0]?.lot}
                       <br />
                       {e.detail.inbound?.[0]?.quantity ?? "—"} bottles
+                      {e.kind === "production" &&
+                        data.lots.find((l) => l.event_id === e.id)?.value && (
+                          <p>
+                            Recorded lot cost{" "}
+                            {money(
+                              data.lots.find((l) => l.event_id === e.id)!.value,
+                            )}{" "}
+                            · includes allocations
+                            <br />
+                            Recorded lot cost per bottle{" "}
+                            {money(
+                              perUnitCost(
+                                data.lots.find((l) => l.event_id === e.id)!
+                                  .value!,
+                                e.detail.inbound![0].quantity,
+                              ),
+                            )}
+                          </p>
+                        )}
                       <br />
                       {e.amount !== null && e.detail.inbound?.[0]?.quantity
                         ? money(
@@ -904,6 +935,7 @@ function OperationForm({
     recipe: record ? "Edit recipe" : "Add recipe",
     purchase: "Record received supplier bill",
     expense: "Record expense bill",
+    cost_allocation: "Allocate recorded labour or overhead",
     payment: "Record supplier payment",
     opening: "Enter reviewed opening stock",
     waste: "Record stock spoilage",
@@ -1194,6 +1226,67 @@ function OperationForm({
               Add received line
             </Button>
           </div>
+        )}
+        {kind === "cost_allocation" && (
+          <>
+            <p>
+              Reclassify an already recorded expense into a complete, unused
+              production lot. This changes inventory cost and reduces the source
+              expense; it does not create another bill or payment.
+            </p>
+            <label>
+              Production batch
+              <select name="batch_id" required>
+                <option value="">Choose unused output</option>
+                {data.events
+                  .filter(
+                    (e) =>
+                      e.kind === "production" &&
+                      !e.reversal_id &&
+                      data.lots.some(
+                        (l) =>
+                          l.event_id === e.id &&
+                          l.remaining === l.quantity &&
+                          l.remaining_value === l.value,
+                      ),
+                  )
+                  .map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.reference}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Source expense bill
+              <select name="expense_id" required>
+                <option value="">Choose recorded expense</option>
+                {data.events
+                  .filter((e) => e.kind === "expense" && !e.reversal_id)
+                  .map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.reference} · {e.amount} GHS
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Cost category
+              <select name="category">
+                <option value="labour">Labour</option>
+                <option value="overhead">Overhead</option>
+              </select>
+            </label>
+            <label>
+              Allocation amount GHS
+              <input
+                name="amount"
+                required
+                inputMode="decimal"
+                pattern="(0|[1-9][0-9]{0,15})(\.[0-9]{1,4})?"
+              />
+            </label>
+          </>
         )}
         {kind === "expense" && (
           <>

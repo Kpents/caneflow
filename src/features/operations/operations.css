@@ -110,3 +110,160 @@
     grid-template-columns: 1fr;
   }
 }
+.operations .ops-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 16px 0 22px;
+}
+.operations .ops-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+  color: var(--muted);
+}
+.operations .ops-form-grid input,
+.operations .ops-form-grid select,
+.operations td input,
+.operations td select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 10px;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+}
+.operations fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.operations fieldset:disabled {
+  opacity: 0.65;
+}
+.operations .ops-form-grid input[type="file"] {
+  max-width: 100%;
+}
+.operations article.accounting-notice {
+  margin: 16px 0;
+}
+.report-tooltip {
+  padding: 12px;
+  font-size: 12px;
+}
+@media (max-width: 650px) {
+  .operations .ops-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .operations .sales-title {
+    align-items: flex-start;
+  }
+  .operations td select {
+    min-width: 210px;
+  }
+  .operations td input {
+    min-width: 120px;
+  }
+}
+@media print {
+  body:has(.financial-report)
+    *:not(:has(.financial-report)):not(.financial-report):not(
+      .financial-report *
+    ) {
+    display: none !important;
+  }
+  body:has(.financial-report) *:has(.financial-report) {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    width: auto !important;
+  }
+  .financial-report,
+  .financial-report .panel {
+    background: white !important;
+    color: black !important;
+    box-shadow: none !important;
+  }
+  .financial-report * {
+    color: black !important;
+  }
+  .financial-report button,
+  .financial-report .ops-form-grid,
+  .financial-report .report-charts {
+    display: none !important;
+  }
+  .financial-report .table-scroll {
+    overflow: visible;
+  }
+  .financial-report .ops-columns {
+    display: block;
+  }
+  .financial-report table {
+    min-width: 0;
+    width: 100%;
+    font-size: 9pt;
+  }
+  .financial-report tr {
+    break-inside: avoid;
+  }
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+}
+.operations .planning-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.operations .planning-editor input,
+.operations .planning-editor select,
+.operations .planning-editor textarea {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 10px;
+  font: inherit;
+}
+.operations .planning-editor .sales-actions {
+  margin-top: 18px;
+}
+.operations .planning-editor .ops-rows {
+  margin-bottom: 16px;
+}
+.workspace-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 14px 0 24px;
+}
+.workspace-tools select {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 10px 12px;
+  background: var(--surface);
+  color: var(--text);
+  min-width: 230px;
+}
+@media (max-width: 600px) {
+  .workspace-tools {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .workspace-tools select {
+    width: 100%;
+  }
+}
