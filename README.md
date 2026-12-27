@@ -14,6 +14,8 @@ The hosted deployment now connects to the isolated `caneflow-dev` backend. Use *
 
 Use **Sales workspace** after sign-in for customer records, reviewed product prices, invoice drafts, development posting and receipts. The public [SoCane menu](https://socanejuicegh.lovable.app/#menu) supplied 84 inactive product variants for staff review; no customers or financial balances were invented. Start with the [sales setup guide](docs/13-sales-workspace.md). Tax calculations and production posting are not enabled.
 
+The [Monday internal staff pilot](docs/14-monday-staff-pilot.md) connects received supplier bills, payments, stock lots/expiry, recipes, actual production, stock-linked sales/COGS and core reports. Sign in for **Live overview**; the public overview remains synthetic. Review sales and operational account mappings before entering the full cycle. Staff supply their own approved quantities, costs and recipes. This is a development pilot, not live tax invoicing or approved company books.
+
 ```sh
 npm run build
 npm test

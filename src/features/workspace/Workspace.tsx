@@ -14,6 +14,9 @@ import { Button } from "../../components/ui/button";
 import Accounting from "../accounting/Accounting";
 import Sales from "../sales/Sales";
 import { connectSales } from "../sales/api";
+import Operations from "../operations/Operations";
+import Business from "../operations/Business";
+import { connectOperations } from "../operations/api";
 import {
   connectAccounting,
   loadCompanies,
@@ -172,7 +175,7 @@ function SignIn({ onNotice }: { onNotice: (value: string) => void }) {
 }
 function CompanyWorkspace({ session }: { session: Session }) {
   const [params, setParams] = useSearchParams();
-  const salesView = params.get("view") === "sales";
+  const requestedView = params.get("view");
   const [companies, setCompanies] = useState<CompanyAccess[]>([]);
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(true);
@@ -215,6 +218,16 @@ function CompanyWorkspace({ session }: { session: Session }) {
     }
   }
   const company = companies.find((c) => c.id === selected);
+  const view =
+    requestedView ??
+    (company?.role === "sales"
+      ? "sales"
+      : company?.role === "production"
+        ? "production"
+        : company?.role === "inventory"
+          ? "inventory"
+          : "overview");
+  const salesView = view === "sales";
   const connection = useMemo(
     () => (company ? connectAccounting(supabase!, company) : undefined),
     [company],
@@ -223,6 +236,12 @@ function CompanyWorkspace({ session }: { session: Session }) {
     () => (company ? connectSales(supabase!, company.id) : undefined),
     [company],
   );
+  const operationsConnection = useMemo(
+    () => (company ? connectOperations(supabase!, company.id) : undefined),
+    [company],
+  );
+  const finance =
+    !!company && ["administrator", "accountant"].includes(company.role);
   return (
     <>
       <div className="workspace-bar">
@@ -288,29 +307,73 @@ function CompanyWorkspace({ session }: { session: Session }) {
             </select>
           </label>
           <div className="sales-nav" aria-label="Workspace modules">
-            <Button
-              variant={!salesView ? "default" : "outline"}
-              onClick={() => setParams({})}
-            >
-              Accounting workspace
-            </Button>
-            <Button
-              variant={salesView ? "default" : "outline"}
-              onClick={() => setParams({ view: "sales" })}
-            >
-              Sales workspace
-            </Button>
+            {(finance
+              ? [
+                  "overview",
+                  "accounting",
+                  "sales",
+                  "purchases",
+                  "inventory",
+                  "production",
+                  "reports",
+                  ...(company?.role === "administrator" ? ["setup"] : []),
+                ]
+              : company?.role === "sales"
+                ? ["sales"]
+                : company?.role === "production"
+                  ? ["inventory", "production"]
+                  : company?.role === "inventory"
+                    ? ["inventory"]
+                    : []
+            ).map((v) => (
+              <Button
+                key={v}
+                variant={view === v ? "default" : "outline"}
+                onClick={() => setParams({ view: v })}
+              >
+                {v === "overview"
+                  ? "Live overview"
+                  : v === "production"
+                    ? "Production workspace"
+                    : v === "setup"
+                      ? "Operational setup"
+                      : v[0].toUpperCase() + v.slice(1) + " workspace"}
+              </Button>
+            ))}
           </div>
-          {salesView &&
-          company &&
-          salesConnection &&
-          ["administrator", "accountant", "sales"].includes(company.role) ? (
+          {company &&
+          operationsConnection &&
+          finance &&
+          ["overview", "reports"].includes(view) ? (
+            <Business
+              key={company.id + "-" + company.role + "-" + view}
+              connection={operationsConnection}
+              name={company.name}
+              view={view as "overview" | "reports"}
+            />
+          ) : company &&
+            operationsConnection &&
+            ["purchases", "inventory", "production", "setup"].includes(view) &&
+            (finance ||
+              (view === "inventory" &&
+                ["inventory", "production"].includes(company.role)) ||
+              (view === "production" && company.role === "production")) ? (
+            <Operations
+              key={company.id + "-" + company.role + "-" + view}
+              company={company}
+              connection={operationsConnection}
+              view={view as "purchases" | "inventory" | "production" | "setup"}
+            />
+          ) : salesView &&
+            company &&
+            salesConnection &&
+            ["administrator", "accountant", "sales"].includes(company.role) ? (
             <Sales
               key={`${company.id}-${company.role}`}
               company={company}
               connection={salesConnection}
             />
-          ) : !salesView &&
+          ) : view === "accounting" &&
             company &&
             ["administrator", "accountant"].includes(company.role) ? (
             <Accounting
@@ -320,7 +383,12 @@ function CompanyWorkspace({ session }: { session: Session }) {
           ) : (
             <section className="panel planned">
               <LockKeyhole size={28} />
-              <h1>{salesView ? "Sales" : "Accounting"} access restricted</h1>
+              <h1>
+                {view === "overview"
+                  ? "Workspace"
+                  : view[0].toUpperCase() + view.slice(1)}{" "}
+                access restricted
+              </h1>
               <p>
                 Your {company?.role} role does not have permission to view or
                 post {salesView ? "sales" : "accounting"} records. These

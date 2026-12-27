@@ -188,11 +188,18 @@ export default function Sales({
           <b>Development sales workspace</b>
           <p>
             Staff maintain the data here. Posted development invoices create
-            balanced ledger entries. Tax rules, stock movements and production
-            books are not configured. Documents are labelled for development.
+            balanced ledger entries. Tax rules and production books are not
+            approved. Documents are labelled for development.
           </p>
         </div>
       </div>
+      {data && (
+        <p className="ops-hint">
+          {data.inventory_enabled
+            ? "Stock control is enabled. Posting requires linked, unexpired finished stock and records its cost of goods sold."
+            : "Stock control is not yet enabled. Configure Operational setup before the full staff pilot; current sales post revenue and receipts only."}
+        </p>
+      )}
       {error && (
         <p className="form-error notice" role="alert">
           {error}
@@ -648,8 +655,10 @@ export default function Sales({
                     </p>
                     <p className="invoice-notes">{invoice.notes}</p>
                     <p className="muted">
-                      Prepared in the SoCane development workspace. Inventory
-                      and cost of goods sold are not posted by this document.
+                      Prepared in the SoCane development workspace.{" "}
+                      {data.inventory_enabled
+                        ? "Stock and material costs are linked to posting; drafts do not move stock."
+                        : "Stock control is not enabled; this invoice records revenue and receipts only."}
                     </p>
                   </article>
                   <section className="panel sales-panel">
