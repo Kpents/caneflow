@@ -40,7 +40,7 @@ Posted facts and journal entries are immutable. Receipts must be reversed before
 
 Sales staff can maintain customers and drafts and read their company's sales records. Administrators/accountants maintain products and post/receive/reverse. Only administrators configure account mappings. Inventory and production roles have no sales access. No client role may write the tables directly or grant itself membership. Authorization uses current membership records, never editable JWT metadata.
 
-The migration is `20261227030048_sales_workspace.sql`. It adds company-scoped customers, products, sales settings, invoices and receipts, with RLS, explicit grants and private command implementation. Invoice lines are validated, normalized JSON snapshots rather than independently writable line records. Private replay records are not exposed through the Data API. Snapshot limits fail explicitly above 1000 customers/products/invoices or 5000 receipts; paginated reporting must be introduced before expanding these bounds.
+The migration is `20261227032100_sales_workspace.sql`. It adds company-scoped customers, products, sales settings, invoices and receipts, with RLS, explicit grants and private command implementation. Invoice lines are validated, normalized JSON snapshots rather than independently writable line records. Private replay records are not exposed through the Data API. Snapshot limits fail explicitly above 1000 customers/products/invoices or 5000 receipts; paginated reporting must be introduced before expanding these bounds.
 
 ## Limits and validation
 
@@ -53,3 +53,5 @@ Hosted SQL smoke checks exercised the actual migration under the authenticated d
 The existing Supabase leaked-password-protection warning remains as documented in [connected accounting](12-connected-accounting.md). No paid service was enabled. Static PWA updates offer an explicit reload prompt so staff can save open forms before applying a new release; authenticated responses are still never cached for offline use.
 
 The production build and offline public-shell test also passed with the GitHub Pages `/caneflow/` base path.
+
+Migration filenames have been aligned to the versions actually recorded in hosted `supabase_migrations.schema_migrations`. Applying through the management tool assigned its own timestamps; the reconciliation only renames local files and does not rerun DDL or rewrite hosted history. Future CLI workflows should first compare local and remote migration lists.

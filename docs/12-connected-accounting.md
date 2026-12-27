@@ -18,9 +18,9 @@ Private data is fetched with `cache: no-store`; no authenticated response is add
 
 ## Applied migrations
 
-1. `20261226162253_accounting_foundation.sql`
-2. `20261226170849_connected_accounting.sql`
-3. `20261226172018_accounting_foreign_key_indexes.sql`
+1. `20261226171000_accounting_foundation.sql`
+2. `20261226171950_connected_accounting.sql`
+3. `20261226172039_accounting_foreign_key_indexes.sql`
 
 The first company's initial balances must be zero until approved opening entries are provided. Starter chart and a development-only calendar are for review and are not an approved production accounting policy.
 
