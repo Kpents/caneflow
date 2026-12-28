@@ -18,6 +18,8 @@ import {
 import { supabase } from "../../lib/supabase";
 import { Logo } from "../../components/Logo";
 import { Button } from "../../components/ui/button";
+const StaffAcceptance = lazy(() => import("../acceptance/StaffAcceptance"));
+import { connectAcceptance } from "../acceptance/api";
 const StaffSetup = lazy(() => import("../setup/StaffSetup"));
 import { connectSetup } from "../setup/api";
 import Planning from "../launch/Planning";
@@ -265,6 +267,10 @@ function CompanyWorkspace({ session }: { session: Session }) {
     () => (company ? connectEvidence(supabase!, company.id) : undefined),
     [company],
   );
+  const acceptanceConnection = useMemo(
+    () => (company ? connectAcceptance(supabase!, company.id) : undefined),
+    [company],
+  );
   const setupConnection = useMemo(
     () => (company ? connectSetup(supabase!, company.id) : undefined),
     [company],
@@ -288,6 +294,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
         "production",
         "reports",
         "data_setup",
+        "acceptance",
         "quotation",
         "purchase_order",
         "production_order",
@@ -298,13 +305,14 @@ function CompanyWorkspace({ session }: { session: Session }) {
         ...(company?.role === "administrator" ? ["setup", "recovery"] : []),
       ]
     : company?.role === "sales"
-      ? ["sales", "pos", "recurring", "credits", "quotation"]
+      ? ["sales", "pos", "recurring", "credits", "quotation", "acceptance"]
       : company?.role === "production"
-        ? ["inventory", "production", "production_order"]
+        ? ["inventory", "production", "production_order", "acceptance"]
         : company?.role === "inventory"
-          ? ["inventory"]
+          ? ["inventory", "acceptance"]
           : [];
   const advancedViews = [
+    "acceptance",
     "data_setup",
     "recurring",
     "credits",
@@ -320,6 +328,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
   ];
   const viewLabels: Record<string, string> = {
     overview: "Live overview",
+    acceptance: "Staff acceptance testing",
     data_setup: "Data setup & import",
     pos: "POS checkout",
     recurring: "Recurring invoice drafts",
@@ -434,7 +443,15 @@ function CompanyWorkspace({ session }: { session: Session }) {
               </select>
             </label>
           )}
-          {company && setupConnection && view === "data_setup" && finance ? (
+          {company && acceptanceConnection && view === "acceptance" ? (
+            <Suspense fallback={<p role="status">Loading acceptance tools…</p>}>
+              <StaffAcceptance
+                key={company.id + company.role}
+                connection={acceptanceConnection}
+                company={company}
+              />
+            </Suspense>
+          ) : company && setupConnection && view === "data_setup" && finance ? (
             <Suspense fallback={<p role="status">Loading setup tools…</p>}>
               <StaffSetup
                 key={company.id + company.role}
