@@ -87,6 +87,7 @@ export interface OperationsState {
   products: { id: string; name: string; sku: string; size_ml: number }[];
 }
 export interface BusinessState {
+  cashFlowReviews?: import("./cash-flow").CashReview[];
   ledger: LedgerState;
   sales: SalesState;
   operations: OperationsState;

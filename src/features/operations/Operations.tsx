@@ -15,6 +15,7 @@ import {
   type Operation,
 } from "./model";
 import "./operations.css";
+import Performance from "./ManufacturingPerformance";
 export type OpsView = "purchases" | "inventory" | "production" | "setup";
 const today = () => new Date().toISOString().slice(0, 10);
 const money = (x: string | null) =>
@@ -701,6 +702,7 @@ export default function Operations({
                   </table>
                 </div>
               </section>
+              <Performance data={data} />
               <EventHistory
                 data={data}
                 kinds={["production", "cost_allocation"]}

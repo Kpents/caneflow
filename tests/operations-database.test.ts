@@ -719,6 +719,16 @@ it("allocates recorded labour and overhead once, flows absorbed costs to COGS, a
     sales: parseSales(s.sales),
     operations: parseOperations(s.operations),
   };
+  const { performance } =
+    await import("../src/features/operations/performance");
+  expect(
+    performance(business.operations, "2026-12-01", "2026-12-24").batches[0]
+      .cost,
+  ).toBe(40000n);
+  expect(
+    performance(business.operations, "2026-12-01", "2026-12-25").batches[0]
+      .cost,
+  ).toBe(120000n);
   const before = reportAt(business, "2026-12-01", "2026-12-24");
   expect(summarize(before.snapshot).stockValue).toBe(900000n);
   expect(before.expenses).toBe(80000n);
@@ -1608,4 +1618,246 @@ it("keeps dated receivables and revenue aligned through a credit and its reversa
     expect(r.revenue).toBe(revenue);
     expect(summarize(r.snapshot).balanceDifference).toBe(0n);
   }
+});
+async function cashJournal(
+  lines: Record<string, string>[],
+  date = "2026-12-24",
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.post_journal($1,$2,$3,$4,$5,$6::jsonb) id",
+      [
+        c,
+        randomUUID(),
+        date,
+        "SYN-CF-" + randomUUID(),
+        "Synthetic cash flow",
+        JSON.stringify(lines),
+      ],
+    )
+  ).rows[0].id;
+}
+async function reviewCash(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return db.query("select public.review_cash_flow($1,$2,$3::jsonb)", [
+    tenant,
+    key,
+    JSON.stringify(command),
+  ]);
+}
+async function businessParsed() {
+  const s = await snap();
+  const { parseSnapshot } = await import("../src/features/accounting/api"),
+    { parseSales } = await import("../src/features/sales/model"),
+    { parseOperations } = await import("../src/features/operations/model");
+  return {
+    ledger: parseSnapshot(s.ledger),
+    sales: parseSales(s.sales),
+    operations: parseOperations(s.operations),
+    cashFlowReviews: s.cashFlowReviews,
+  };
+}
+it("classifies mixed cash activity exactly, replays safely and inherits dated reversals", async () => {
+  const j = await cashJournal([
+    { account_id: accounts.cash, debit: "100", credit: "0" },
+    { account_id: accounts.opening, debit: "0", credit: "100" },
+  ]);
+  const command = {
+      journal_id: j,
+      version: 0,
+      reason: "Synthetic reviewed capital",
+      lines: [{ category: "financing", inflow: "100", outflow: "0" }],
+    },
+    key = randomUUID();
+  await reviewCash(command, key);
+  await reviewCash(command, key);
+  await rejected(
+    () => reviewCash({ ...command, reason: "Changed reason" }, key),
+    /Retry key/,
+  );
+  await rejected(() => reviewCash(command), /changed/);
+  await db.query("select public.reverse_journal($1,$2,$3,$4,$5)", [
+    c,
+    j,
+    randomUUID(),
+    "2026-12-25",
+    "Synthetic correction",
+  ]);
+  const { cashFlow } = await import("../src/features/operations/cash-flow");
+  const b = await businessParsed();
+  let r = cashFlow(b, "2026-12-24", "2026-12-24");
+  expect(r.sums.financing.inflow).toBe(1000000n);
+  expect(r.missing).toBe(0);
+  expect(r.difference).toBe(0n);
+  r = cashFlow(b, "2026-12-25", "2026-12-25");
+  expect(r.opening).toBe(1000000n);
+  expect(r.sums.financing.outflow).toBe(1000000n);
+  expect(r.closing).toBe(0n);
+  expect(r.difference).toBe(0n);
+  const reversal = b.ledger.journals.find((x) => x.reversalOf === j)!;
+  await rejected(
+    () => reviewCash({ ...command, journal_id: reversal.id }),
+    /original posted/,
+  );
+});
+it("preserves gross mixed flows, flags zero-net unknowns and excludes genuine transfers", async () => {
+  const j = await cashJournal([
+    { account_id: accounts.cash, debit: "30", credit: "0" },
+    { account_id: accounts.bank, debit: "0", credit: "30" },
+    { account_id: accounts.expense, debit: "10", credit: "0" },
+    { account_id: accounts.revenue, debit: "0", credit: "10" },
+  ]);
+  const { cashFlow } = await import("../src/features/operations/cash-flow");
+  expect(
+    cashFlow(await businessParsed(), "2026-12-01", "2026-12-31").missing,
+  ).toBe(1);
+  await rejected(
+    () =>
+      reviewCash({
+        journal_id: j,
+        version: 0,
+        reason: "Synthetic excess",
+        lines: [{ category: "operating", inflow: "31", outflow: "31" }],
+      }),
+    /cannot exceed/,
+  );
+  await reviewCash({
+    journal_id: j,
+    version: 0,
+    reason: "Synthetic gross external flow and internal transfer",
+    lines: [
+      { category: "operating", inflow: "10", outflow: "0" },
+      { category: "investing", inflow: "0", outflow: "10" },
+    ],
+  });
+  await cashJournal([
+    { account_id: accounts.cash, debit: "7", credit: "0" },
+    { account_id: accounts.bank, debit: "0", credit: "7" },
+  ]);
+  const r = cashFlow(await businessParsed(), "2026-12-01", "2026-12-31");
+  expect(r.rows.filter((x) => x.transfer)).toHaveLength(1);
+  expect(r.sums.operating.inflow).toBe(100000n);
+  expect(r.sums.investing.outflow).toBe(100000n);
+  expect(r.missing).toBe(0);
+  expect(r.difference).toBe(0n);
+  await rejected(
+    () =>
+      reviewCash({
+        journal_id: j,
+        version: 1,
+        reason: "Bad decimals",
+        lines: [{ category: "operating", inflow: 10, outflow: "10" }],
+      }),
+    /decimal strings/,
+  );
+});
+it("protects cash review roles, tenants, stale mappings and recoverable audit facts", async () => {
+  const j = await cashJournal([
+    { account_id: accounts.cash, debit: "10", credit: "0" },
+    { account_id: accounts.opening, debit: "0", credit: "10" },
+  ]);
+  const command = {
+    journal_id: j,
+    version: 0,
+    reason: "Synthetic review",
+    lines: [{ category: "financing", inflow: "10", outflow: "0" }],
+  };
+  await user(sales);
+  await rejected(() => reviewCash(command), /Not authorized/);
+  await user(production);
+  await rejected(() => reviewCash(command), /Not authorized/);
+  await user();
+  await rejected(
+    () => reviewCash(command, randomUUID(), other),
+    /Not authorized/,
+  );
+  await reviewCash(command);
+  await rejected(
+    () =>
+      db.query(
+        "update public.cash_flow_reviews set reason=$1 where company_id=$2",
+        ["Tamper", c],
+      ),
+    /permission denied/,
+  );
+  await db.exec("set local role anon");
+  await rejected(() => reviewCash(command), /permission denied/);
+  await db.exec("set local role authenticated");
+  await rejected(
+    () => db.query("select * from public.cash_flow_reviews"),
+    /permission denied/,
+  );
+  const b = await businessParsed(),
+    { cashFlow } = await import("../src/features/operations/cash-flow");
+  b.sales.settings!.cash = accounts.raw;
+  expect(cashFlow(b, "2026-12-01", "2026-12-31").missing).toBe(1);
+  b.sales.settings!.cash = accounts.cash;
+  b.sales.settings!.bank = accounts.raw;
+  expect(cashFlow(b, "2026-12-01", "2026-12-31").rows[0].problem).toMatch(
+    /mappings changed/,
+  );
+  const exported = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  exported.files = [];
+  const { recoveryTarget } = await import("./recovery-fixture"),
+    { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin]);
+  try {
+    const restored = await restoreCompany(target, exported);
+    expect(restored.counts.cash_flow_reviews).toBe(1);
+    expect(restored.counts.cash_flow_requests).toBe(1);
+  } finally {
+    await target.close();
+  }
+});
+it("compares immutable recipe inputs and dated allocations without revealing production costs", async () => {
+  await opening();
+  await make({
+    inputs: [
+      { item_id: raw, quantity: "2" },
+      { item_id: pack, quantity: "4" },
+    ],
+    notes: "Synthetic higher cane use",
+  });
+  const { performance } =
+    await import("../src/features/operations/performance");
+  const b = await businessParsed(),
+    e = b.operations.events.find((x) => x.kind === "production")!;
+  let p = performance(b.operations, "2026-12-01", "2026-12-24");
+  expect(p.output).toBe(40000n);
+  expect(p.batches[0].inputs.find((x) => x.id === raw)).toMatchObject({
+    expected: 10000n,
+    actual: 20000n,
+    variance: 10000n,
+    index: "50.00%",
+  });
+  await user(production);
+  let s = (
+    await db.query<{ s: any }>("select public.operation_snapshot($1) s", [c])
+  ).rows[0].s;
+  expect(s.events[0].detail.recipe.version).toBe(1);
+  expect(s.events[0].amount).toBe(null);
+  expect(s.events[0].detail.consumed).toBeUndefined();
+  expect(s.events[0].detail.inbound[0].cost).toBeUndefined();
+  p = performance(s, "2026-12-01", "2026-12-24");
+  expect(p.batches[0].cost).toBe(null);
+  expect(p.batches[0].complete).toBe(true);
+  await user();
+  await cmd({
+    action: "reverse",
+    id: randomUUID(),
+    event_id: e.id,
+    date: "2026-12-25",
+    reference: "SYN-PERF-REVERSE",
+    reason: "Synthetic correction",
+  });
+  s = (
+    await db.query<{ s: any }>("select public.operation_snapshot($1) s", [c])
+  ).rows[0].s;
+  expect(performance(s, "2026-12-01", "2026-12-24").batches).toHaveLength(1);
+  expect(performance(s, "2026-12-01", "2026-12-25").batches).toHaveLength(0);
 });

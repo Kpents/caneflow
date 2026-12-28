@@ -7,6 +7,9 @@ import ReportCharts from "./ReportCharts";
 import { reportAt } from "./reports";
 import type { OperationsConnection } from "./api";
 import "./operations.css";
+import CashFlow from "./CashFlow";
+import Performance from "./ManufacturingPerformance";
+import { cashFlow, cashFlowCsv } from "./cash-flow";
 const money = exactMoney;
 export default function Business({
   connection,
@@ -108,6 +111,7 @@ export default function Business({
         decimal(j.net),
         j.date,
       ]),
+      ...cashFlowCsv(cashFlow(data, from, to)),
       ["Control", "Balance sheet difference", decimal(s.balanceDifference)],
       ["Control", "Inventory lots", decimal(s.stockValue)],
       [
@@ -560,6 +564,14 @@ export default function Business({
               </table>
             </div>
           </section>
+          <Performance data={data.operations} from={from} to={to} />
+          <CashFlow
+            data={data}
+            connection={connection}
+            from={from}
+            to={to}
+            onReload={load}
+          />
           <section className="panel sales-panel">
             <h2>Cash movement schedule</h2>
             <p>
