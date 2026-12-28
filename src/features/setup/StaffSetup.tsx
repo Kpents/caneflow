@@ -358,7 +358,11 @@ export default function StaffSetup({
                     key={dataset}
                     type="file"
                     accept=".csv,text/csv"
-                    onChange={(e) => void fileSelected(e.target.files?.[0])}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      void fileSelected(file);
+                    }}
                   />
                 </label>
               </div>

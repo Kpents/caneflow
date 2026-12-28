@@ -247,6 +247,25 @@ test("server and local validation block incomplete imports without any commit", 
   await expect(page.getByRole("alert")).toContainText("CSV record 2");
   expect(commands).toHaveLength(1);
   expect(state.imports).toHaveLength(0);
+  csv = csvFile([
+    [...headers.products],
+    ["", "0", "SYN-PRICE", "Synthetic", "250", "20", "", "true"],
+  ]);
+  await page
+    .getByLabel("CSV file", { exact: true })
+    .setInputFiles({
+      name: "synthetic-price.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(csv),
+    });
+  await expect(
+    page.getByText("Server validation passed. No changes were saved.", {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await expect(page.getByLabel("CSV file", { exact: true })).toHaveValue("");
+  expect(commands).toHaveLength(2);
+  expect(state.imports).toHaveLength(0);
 });
 test("accountant cannot view staff directory and sales cannot open the importer", async ({
   page,
