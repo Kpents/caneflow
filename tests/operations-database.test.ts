@@ -213,6 +213,503 @@ beforeEach(async () => {
 afterEach(async () => {
   await db.exec("rollback");
 });
+async function parseReturnBusiness(s: any) {
+  const { parseSnapshot } = await import("../src/features/accounting/api"),
+    { parseSales } = await import("../src/features/sales/model"),
+    { parseOperations } = await import("../src/features/operations/model");
+  return {
+    ledger: parseSnapshot(s.ledger),
+    sales: parseSales(s.sales),
+    operations: parseOperations(s.operations),
+  };
+}
+async function returned(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.return_command($1,$2,$3::jsonb) id",
+      [tenant, key, JSON.stringify(command)],
+    )
+  ).rows[0].id;
+}
+async function returnFixture(paid = "0", expiry = "2099-12-31") {
+  await opening();
+  await make({ expiry });
+  await draft();
+  await post();
+  const receipt = randomUUID();
+  if (paid !== "0")
+    await sale({
+      action: "receipt",
+      id: receipt,
+      invoice_id: invoice,
+      date: "2026-12-24",
+      amount: paid,
+      method: "bank",
+      reference: "SYN-RETURN-RECEIPT",
+    });
+  return { receipt };
+}
+function returnPayload(extra: Record<string, unknown> = {}) {
+  return {
+    action: "return",
+    id: randomUUID(),
+    invoice_id: invoice,
+    date: "2026-12-24",
+    reference: "SYN-RETURN-" + randomUUID(),
+    reason: "Synthetic inspected customer return",
+    disposition: "restock",
+    lines: [{ source_index: 1, product_id: product, quantity: "1" }],
+    expected_due: "60",
+    expected_refund: "0",
+    confirmed: true,
+    ...extra,
+  };
+}
+it("returns unpaid bottles at original price/cost once, retaining immutable trace and coherent dated reports", async () => {
+  await returnFixture();
+  const request = returnPayload({ date: "2026-12-25" }),
+    key = randomUUID();
+  await returned(request, key);
+  await returned(request, key);
+  let s = await snap();
+  const r = s.sales.returns[0];
+  expect(s.sales.returns).toHaveLength(1);
+  expect(r).toMatchObject({
+    amount: "20.0000",
+    cost: "1.0000",
+    refund: "0.0000",
+    disposition: "restock",
+  });
+  expect(r.lines[0].allocations[0]).toMatchObject({
+    quantity: "1",
+    cost: "1.0000",
+  });
+  expect(
+    s.operations.lots.filter((l: any) => l.event_id === r.event_id)[0],
+  ).toMatchObject({
+    remaining: "1.0000",
+    remaining_value: "1.0000",
+    expires_on: "2099-12-31",
+  });
+  expect(s.sales.invoices[0]).toMatchObject({
+    paid: "0.0000",
+    credited: "20.0000",
+  });
+  const { summarize } = await import("../src/features/operations/model"),
+    { reportAt } = await import("../src/features/operations/reports"),
+    { parseSnapshot } = await import("../src/features/accounting/api");
+  const b = await parseReturnBusiness(s);
+  expect(
+    reportAt(b, "2026-12-01", "2026-12-24").snapshot.operations.lots.some(
+      (l) => l.event_id === r.event_id,
+    ),
+  ).toBe(false);
+  const report = reportAt(b, "2026-12-01", "2026-12-25");
+  expect(report.profitByProduct[0]).toMatchObject({
+    quantity: 2n,
+    revenue: 400000n,
+    cost: 20000n,
+  });
+  expect(summarize(report.snapshot).ar).toBe(400000n);
+  await rejected(
+    () => returned({ ...request, reason: "Different payload" }, key),
+    /retry key conflicts/,
+  );
+  await rejected(
+    () =>
+      flow({
+        action: "reverse_credit",
+        id: r.credit_id,
+        date: "2026-12-25",
+        reason: "Synthetic bypass attempt",
+      }),
+    /sales return correction/,
+  );
+  await rejected(
+    () =>
+      cmd({
+        action: "reverse",
+        id: randomUUID(),
+        event_id: r.event_id,
+        date: "2026-12-25",
+        reference: "SYN-RETURN-BYPASS",
+        reason: "Synthetic bypass attempt",
+      }),
+    /sales return correction/,
+  );
+  await db.exec("reset role");
+  await rejected(
+    () =>
+      db.query("update public.sales_returns set amount=1 where company_id=$1", [
+        c,
+      ]),
+    /immutable/,
+  );
+  await user();
+});
+it("splits a partially paid return into unpaid credit and exact refund, blocks receipt reversal and reverses linked facts together", async () => {
+  const { receipt } = await returnFixture("50");
+  const request = returnPayload({
+    expected_due: "10",
+    expected_refund: "10",
+    method: "bank",
+  });
+  await returned(request);
+  const s = await snap(),
+    r = s.sales.returns[0];
+  expect(r.refund).toBe("10.0000");
+  expect(s.sales.invoices[0]).toMatchObject({
+    paid: "40.0000",
+    credited: "20.0000",
+  });
+  await rejected(
+    () =>
+      sale({
+        action: "receipt",
+        id: randomUUID(),
+        invoice_id: invoice,
+        date: "2026-12-24",
+        amount: "0.0001",
+        method: "bank",
+        reference: "SYN-OVER",
+      }),
+    /exceeds/,
+  );
+  await rejected(
+    () =>
+      sale({
+        action: "reverse_receipt",
+        id: receipt,
+        date: "2026-12-24",
+        reason: "Synthetic refunded receipt correction",
+      }),
+    /refunded sales returns/,
+  );
+  await rejected(
+    () =>
+      db.query("select public.reverse_journal($1,$2,$3,$4,$5)", [
+        c,
+        r.refund_journal_id,
+        randomUUID(),
+        "2026-12-24",
+        "Synthetic direct reversal",
+      ]),
+    /sales return correction/,
+  );
+  await returned({
+    action: "reverse_return",
+    id: r.id,
+    date: "2026-12-26",
+    reason: "Synthetic return and actual refund correction reviewed",
+  });
+  const after = await snap();
+  expect(after.sales.invoices[0]).toMatchObject({
+    paid: "50.0000",
+    credited: "0",
+  });
+  expect(after.sales.returns[0].reversal_id).toBeTruthy();
+  const { summarize } = await import("../src/features/operations/model"),
+    { reportAt } = await import("../src/features/operations/reports");
+  const b = await parseReturnBusiness(after);
+  expect(
+    reportAt(b, "2026-12-24", "2026-12-25").snapshot.sales.invoices[0].paid,
+  ).toBe("40.0000");
+  expect(
+    reportAt(b, "2026-12-24", "2026-12-26").snapshot.sales.invoices[0].paid,
+  ).toBe("50.0000");
+  expect(
+    reportAt(b, "2026-12-26", "2026-12-26").profitByProduct[0],
+  ).toMatchObject({ quantity: 1n, revenue: 200000n, cost: 10000n });
+});
+it("discards expired customer goods without inventing usable stock or recovering cost", async () => {
+  await returnFixture("60", "2026-12-24");
+  const cmd = returnPayload({
+    date: "2026-12-25",
+    expected_due: "0",
+    expected_refund: "20",
+    method: "cash",
+  });
+  await rejected(() => returned(cmd), /Expired goods/);
+  await returned({ ...cmd, disposition: "discard" });
+  const s = await snap(),
+    r = s.sales.returns[0];
+  expect(r).toMatchObject({ cost: "0.0000", refund: "20.0000" });
+  expect(
+    s.operations.lots.filter((l: any) => l.event_id === r.event_id),
+  ).toHaveLength(0);
+  const { summarize } = await import("../src/features/operations/model"),
+    { reportAt } = await import("../src/features/operations/reports");
+  expect(
+    reportAt(await parseReturnBusiness(s), "2026-12-01", "2026-12-25")
+      .profitByProduct[0],
+  ).toMatchObject({ quantity: 2n, revenue: 400000n, cost: 30000n });
+});
+it("rejects overreturns, stale settlement, foreign products, posting locks and active allowance overlap atomically", async () => {
+  await returnFixture("20");
+  await rejected(
+    () => returned(returnPayload({ expected_due: "60" })),
+    /balance or refund changed/,
+  );
+  await rejected(
+    () =>
+      returned(
+        returnPayload({
+          lines: [{ source_index: 1, product_id: product, quantity: "4" }],
+        }),
+      ),
+    /remaining sold quantity/,
+  );
+  await rejected(
+    () =>
+      returned(
+        returnPayload({
+          lines: [{ source_index: 1, product_id: randomUUID(), quantity: "1" }],
+        }),
+      ),
+    /not on this invoice/,
+  );
+  await rejected(
+    () =>
+      returned(
+        returnPayload({
+          lines: [
+            { source_index: 1, product_id: product, quantity: "1" },
+            { source_index: 1, product_id: product, quantity: "1" },
+          ],
+        }),
+      ),
+    /each product once/,
+  );
+  await flow({
+    action: "credit",
+    id: randomUUID(),
+    invoice_id: invoice,
+    date: "2026-12-24",
+    reference: "SYN-ALLOWANCE",
+    reason: "Synthetic allowance",
+    amount: "40",
+    expected_due: "40",
+  });
+  await rejected(
+    () =>
+      returned(
+        returnPayload({
+          lines: [{ source_index: 1, product_id: product, quantity: "2" }],
+          expected_due: "0",
+          expected_refund: "40",
+          method: "bank",
+        }),
+      ),
+    /overlaps existing credits/,
+  );
+  expect((await snap()).sales.returns).toHaveLength(0);
+  await db.exec(
+    `reset role;update public.fiscal_periods set locked=true where company_id='${c}';`,
+  );
+  await user();
+  await rejected(
+    () =>
+      returned(
+        returnPayload({
+          expected_due: "0",
+          expected_refund: "20",
+          method: "bank",
+        }),
+      ),
+    /open fiscal period/,
+  );
+  await db.exec(
+    `reset role;update public.companies set environment='production' where id='${c}';`,
+  );
+  await user();
+  await rejected(() => returned(returnPayload()), /development-only/);
+});
+it("preserves fractional sold-cost conservation across partial returns and requires downstream and latest-first corrections", async () => {
+  await opening();
+  await make({
+    output_quantity: "3",
+    inputs: [
+      { item_id: raw, quantity: "0.0001" },
+      { item_id: pack, quantity: "3" },
+    ],
+    expiry: "2099-12-31",
+  });
+  await draft();
+  await post();
+  const one = returnPayload();
+  await returned(one);
+  const two = returnPayload({ expected_due: "40" });
+  await returned(two);
+  const three = returnPayload({ expected_due: "20" });
+  await returned(three);
+  let s = await snap();
+  expect(
+    s.sales.returns.reduce((n: number, r: any) => n + Number(r.cost), 0),
+  ).toBeCloseTo(1.5002, 4);
+  await rejected(
+    () =>
+      returned({
+        action: "reverse_return",
+        id: one.id,
+        date: "2026-12-24",
+        reason: "Synthetic out of order correction",
+      }),
+    /later returns/,
+  );
+  const secondInvoice = randomUUID();
+  await sale({
+    action: "draft",
+    id: secondInvoice,
+    version: 0,
+    customer_id: customer,
+    date: "2026-12-25",
+    due_date: "2026-12-31",
+    lines: [{ source_index: 1, product_id: product, quantity: "3" }],
+  });
+  await sale({ action: "post", id: secondInvoice, version: 1 });
+  await rejected(
+    () =>
+      returned({
+        action: "reverse_return",
+        id: three.id,
+        date: "2026-12-25",
+        reason: "Synthetic used stock correction",
+      }),
+    /stock has been used/,
+  );
+  await sale({
+    action: "cancel",
+    id: secondInvoice,
+    date: "2026-12-25",
+    reason: "Synthetic downstream cancellation",
+  });
+  for (const r of [three, two, one])
+    await returned({
+      action: "reverse_return",
+      id: r.id,
+      date: "2026-12-25",
+      reason: "Synthetic reviewed return correction",
+    });
+  expect((await snap()).sales.returns.every((r: any) => r.reversal_id)).toBe(
+    true,
+  );
+});
+it("redacts original costs for sales, denies nonfinance/tenant/anonymous writes and restores return/refund evidence", async () => {
+  await returnFixture("60");
+  const request = returnPayload({
+    expected_due: "0",
+    expected_refund: "20",
+    method: "bank",
+  });
+  await returned(request);
+  await user(sales);
+  const salesState = (
+    await db.query<{ s: any }>("select public.sales_snapshot($1) s", [c])
+  ).rows[0].s;
+  expect(salesState.returns[0].cost).toBeNull();
+  expect(salesState.returns[0].lines[0]).not.toHaveProperty("allocations");
+  await rejected(() => returned(request), /Finance access/);
+  await user(production);
+  await rejected(() => returned(request), /Finance access/);
+  await user();
+  await rejected(
+    () => returned(request, randomUUID(), other),
+    /Finance access/,
+  );
+  await db.exec("set local role anon");
+  await rejected(() => returned(request), /permission denied/);
+  await user();
+  await rejected(
+    () => db.query("select * from public.sales_returns"),
+    /permission denied/,
+  );
+  const exported = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  exported.files = [];
+  const { recoveryTarget } = await import("./recovery-fixture"),
+    { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin, production, inventory, sales]);
+  try {
+    const restored = await restoreCompany(target, exported);
+    expect(restored.counts.sales_returns).toBe(1);
+    expect(restored.counts.return_requests).toBe(1);
+    expect(restored.inventoryReconciled).toBe(true);
+  } finally {
+    await target.close();
+  }
+}, 30000);
+it("requires the inspected original sale batch and never substitutes a different expiry or cost source", async () => {
+  await opening();
+  await make({
+    output_quantity: "1",
+    lot: "SYN-FIRST-BATCH",
+    expiry: "2026-12-24",
+    inputs: [
+      { item_id: raw, quantity: "0.25" },
+      { item_id: pack, quantity: "1" },
+    ],
+  });
+  await make({
+    output_quantity: "3",
+    lot: "SYN-SECOND-BATCH",
+    expiry: "2099-12-31",
+    inputs: [
+      { item_id: raw, quantity: "0.75" },
+      { item_id: pack, quantity: "3" },
+    ],
+  });
+  await draft();
+  await post();
+  let s = await snap();
+  expect(s.sales.return_sources).toHaveLength(2);
+  await rejected(
+    () =>
+      returned(
+        returnPayload({
+          date: "2026-12-25",
+          lines: [{ product_id: product, quantity: "2", source_index: 1 }],
+        }),
+      ),
+    /Expired goods|selected original/,
+  );
+  await rejected(
+    () =>
+      returned(
+        returnPayload({
+          date: "2026-12-25",
+          lines: [{ product_id: product, quantity: "1", source_index: 999 }],
+        }),
+      ),
+    /selected original/,
+  );
+  await returned(
+    returnPayload({
+      date: "2026-12-25",
+      lines: [{ product_id: product, quantity: "2", source_index: 2 }],
+    }),
+  );
+  s = await snap();
+  const r = s.sales.returns[0];
+  expect(r.cost).toBe("2.0000");
+  expect(
+    s.operations.lots.find((l: any) => l.event_id === r.event_id).expires_on,
+  ).toBe("2099-12-31");
+  expect(
+    s.sales.return_sources.find((x: any) => x.source_index === 2).remaining,
+  ).toBe("0.0000");
+  const run = await newAcceptance();
+  await acceptance(observed(run, "reports"));
+  expect((await acceptanceSnapshot(run)).results[0].evidence).toMatchObject({
+    valid: true,
+    receivables_difference: "0.0000",
+    stock_difference: "0.0000",
+  });
+});
 const opening = (key = randomUUID()) =>
   cmd(
     {

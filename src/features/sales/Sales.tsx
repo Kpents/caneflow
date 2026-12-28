@@ -636,7 +636,7 @@ export default function Sales({
                         Total <b>{money(invoice.total)}</b>
                       </p>
                       <p>
-                        Receipts <b>{money(invoice.paid)}</b>
+                        Net collected after refunds <b>{money(invoice.paid)}</b>
                       </p>
                       <p>
                         Credit allowances{" "}

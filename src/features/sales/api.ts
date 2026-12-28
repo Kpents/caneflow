@@ -18,6 +18,15 @@ export function connectSales(client: SupabaseClient, companyId: string) {
       if (error) throw new Error(error.message);
       return data as string;
     },
+    async returnCommand(key: string, command: Record<string, unknown>) {
+      const { data, error } = await client.rpc("return_command", {
+        p_company: companyId,
+        p_key: key,
+        p_command: command,
+      });
+      if (error) throw new Error(error.message);
+      return data as string;
+    },
     async command(key: string, command: Record<string, unknown>) {
       const { data, error } = await client.rpc("sales_command", {
         p_company: companyId,

@@ -749,15 +749,22 @@ export default function SalesTools({
                         >
                           Preview {c.reference}
                         </Button>
-                        {finance && !c.reversal_id && (
-                          <Button
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => setReversal(c)}
-                          >
-                            Reverse {c.reference}
-                          </Button>
+                        {data.returns?.some((r) => r.credit_id === c.id) && (
+                          <a href="#/workspace?view=returns">
+                            Review linked stock return
+                          </a>
                         )}
+                        {finance &&
+                          !c.reversal_id &&
+                          !data.returns?.some((r) => r.credit_id === c.id) && (
+                            <Button
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => setReversal(c)}
+                            >
+                              Reverse {c.reference}
+                            </Button>
+                          )}
                       </div>
                     </div>
                   </article>
