@@ -19,6 +19,7 @@ import { connectEvidence } from "../launch/evidence-api";
 import FinanceTools from "../launch/FinanceTools";
 import { connectLaunch } from "../launch/api";
 import Accounting from "../accounting/Accounting";
+import SalesTools from "../sales/SalesTools";
 import Sales from "../sales/Sales";
 import { connectSales } from "../sales/api";
 import Operations from "../operations/Operations";
@@ -266,6 +267,9 @@ function CompanyWorkspace({ session }: { session: Session }) {
         "overview",
         "accounting",
         "sales",
+        "pos",
+        "recurring",
+        "credits",
         "purchases",
         "inventory",
         "production",
@@ -280,13 +284,15 @@ function CompanyWorkspace({ session }: { session: Session }) {
         ...(company?.role === "administrator" ? ["setup", "recovery"] : []),
       ]
     : company?.role === "sales"
-      ? ["sales", "quotation"]
+      ? ["sales", "pos", "recurring", "credits", "quotation"]
       : company?.role === "production"
         ? ["inventory", "production", "production_order"]
         : company?.role === "inventory"
           ? ["inventory"]
           : [];
   const advancedViews = [
+    "recurring",
+    "credits",
     "quotation",
     "purchase_order",
     "production_order",
@@ -299,6 +305,9 @@ function CompanyWorkspace({ session }: { session: Session }) {
   ];
   const viewLabels: Record<string, string> = {
     overview: "Live overview",
+    pos: "POS checkout",
+    recurring: "Recurring invoice drafts",
+    credits: "Credit allowances",
     production: "Production workspace",
     quotation: "Quotations",
     purchase_order: "Purchase orders",
@@ -410,18 +419,29 @@ function CompanyWorkspace({ session }: { session: Session }) {
             </label>
           )}
           {company &&
-          planningConnection &&
-          operationsConnection &&
           salesConnection &&
-          [
-            "quotation",
-            "purchase_order",
-            "production_order",
-            "budget",
-          ].includes(view) &&
-          (finance ||
-            (company.role === "sales" && view === "quotation") ||
-            (company.role === "production" && view === "production_order")) ? (
+          ["pos", "recurring", "credits"].includes(view) &&
+          ["administrator", "accountant", "sales"].includes(company.role) ? (
+            <SalesTools
+              key={company.id + company.role + view}
+              connection={salesConnection}
+              company={company}
+              view={view as "pos" | "recurring" | "credits"}
+            />
+          ) : company &&
+            planningConnection &&
+            operationsConnection &&
+            salesConnection &&
+            [
+              "quotation",
+              "purchase_order",
+              "production_order",
+              "budget",
+            ].includes(view) &&
+            (finance ||
+              (company.role === "sales" && view === "quotation") ||
+              (company.role === "production" &&
+                view === "production_order")) ? (
             <Planning
               key={company.id + company.role + view}
               connection={planningConnection}

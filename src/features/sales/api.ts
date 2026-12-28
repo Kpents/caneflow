@@ -9,6 +9,15 @@ export function connectSales(client: SupabaseClient, companyId: string) {
       if (error) throw new Error(error.message);
       return parseSales(data);
     },
+    async workflow(key: string, command: Record<string, unknown>) {
+      const { data, error } = await client.rpc("sales_extra_command", {
+        p_company: companyId,
+        p_key: key,
+        p_command: command,
+      });
+      if (error) throw new Error(error.message);
+      return data as string;
+    },
     async command(key: string, command: Record<string, unknown>) {
       const { data, error } = await client.rpc("sales_command", {
         p_company: companyId,

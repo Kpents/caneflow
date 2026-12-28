@@ -129,6 +129,7 @@ export default function Planning({
             id: crypto.randomUUID(),
             kind,
             reference: "",
+            pricing: "retail",
             date: today(),
             valid_until: today(),
             party_id: null,
@@ -269,6 +270,23 @@ export default function Planning({
                         }
                       />
                     </label>
+                    {kind === "quotation" && (
+                      <label>
+                        Quotation price list
+                        <select
+                          value={draft.pricing ?? "retail"}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              pricing: e.target.value as "retail" | "wholesale",
+                            })
+                          }
+                        >
+                          <option value="retail">Retail</option>
+                          <option value="wholesale">Wholesale</option>
+                        </select>
+                      </label>
+                    )}
                     <label>
                       {kind === "budget" ? "Budget start" : "Document date"}
                       <input

@@ -14,6 +14,7 @@ export interface Product {
   name: string;
   size_ml: number;
   price: string;
+  wholesale_price?: string | null;
   active: boolean;
   source: string;
   version: number;
@@ -36,6 +37,8 @@ export interface Invoice {
   lines: InvoiceLine[];
   total: string;
   paid: string;
+  credited?: string;
+  pricing?: "retail" | "wholesale";
   customer_snapshot: Customer;
   state: "draft" | "posted" | "cancelled";
   number: string | null;
@@ -58,7 +61,55 @@ export interface Settings {
   bank: string;
   mobile_money: string;
 }
+export interface CreditNote {
+  id: string;
+  invoice_id: string;
+  date: string;
+  reference: string;
+  reason: string;
+  amount: string;
+  journal_id: string;
+  reversal_id: string | null;
+}
+export interface Checkout {
+  id: string;
+  invoice_id: string;
+  receipt_id: string;
+  date: string;
+  method: string;
+  tendered: string;
+  change: string;
+  reference: string;
+  cashier: string;
+}
+export interface SalesSchedule {
+  id: string;
+  name: string;
+  customer_id: string;
+  pricing: "retail" | "wholesale";
+  lines: { product_id: string; quantity: string }[];
+  starts_on: string;
+  next_date: string;
+  ends_on: string | null;
+  interval_months: number;
+  anchor_day: number;
+  terms_days: number;
+  active: boolean;
+  version: number;
+}
+export interface ScheduleOccurrence {
+  schedule_id: string;
+  date: string;
+  invoice_id: string;
+}
+export function outstanding(i: Invoice) {
+  return units(i.total) - units(i.paid) - units(i.credited ?? "0");
+}
 export interface SalesState {
+  credits?: CreditNote[];
+  checkouts?: Checkout[];
+  schedules?: SalesSchedule[];
+  occurrences?: ScheduleOccurrence[];
   inventory_enabled?: boolean;
   customers: Customer[];
   products: Product[];
@@ -91,6 +142,7 @@ export function parseSales(value: unknown): SalesState {
     if (typeof p.price !== "string")
       throw new Error("Prices must be decimal strings.");
     units(p.price);
+    if (p.wholesale_price != null) units(p.wholesale_price);
   }
   for (const i of s.invoices) {
     if (
@@ -109,13 +161,21 @@ export function parseSales(value: unknown): SalesState {
         throw new Error("Invalid invoice line.");
       total += units(l.total);
     }
-    if (total !== units(i.total) || units(i.paid) > total)
+    if (
+      total !== units(i.total) ||
+      units(i.paid) + units(i.credited ?? "0") > total
+    )
       throw new Error("Invalid invoice totals.");
   }
   for (const r of s.receipts) {
     if (typeof r.amount !== "string")
       throw new Error("Receipts must be decimal strings.");
     units(r.amount);
+  }
+  for (const c of s.credits ?? []) units(c.amount);
+  for (const c of s.checkouts ?? []) {
+    units(c.tendered);
+    units(c.change);
   }
   return s;
 }

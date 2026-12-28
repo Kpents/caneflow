@@ -1118,3 +1118,494 @@ it("budgets remain nonposting reviewed documents and enforce role, version and t
       .rows[0].s,
   ).toHaveLength(0);
 });
+async function flow(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.sales_extra_command($1,$2,$3::jsonb) id",
+      [tenant, key, JSON.stringify(command)],
+    )
+  ).rows[0].id;
+}
+const actualToday = () => new Date().toISOString().slice(0, 10);
+async function currentPeriod() {
+  await db.exec("reset role");
+  const date = actualToday();
+  if (
+    !(
+      await db.query(
+        "select 1 from public.fiscal_periods where company_id=$1 and $2::date between starts_on and ends_on",
+        [c, date],
+      )
+    ).rows.length
+  )
+    await db.query(
+      "insert into public.fiscal_periods(company_id,name,starts_on,ends_on) values($1,'Synthetic current period',date_trunc('month',$2::date)::date,(date_trunc('month',$2::date)+interval '1 month - 1 day')::date)",
+      [c, date],
+    );
+  await user();
+}
+const checkout = (overrides: Record<string, unknown> = {}) => ({
+  action: "checkout",
+  id: randomUUID(),
+  invoice_id: randomUUID(),
+  receipt_id: randomUUID(),
+  date: actualToday(),
+  customer_id: customer,
+  pricing: "retail",
+  lines: [{ product_id: product, quantity: "3" }],
+  method: "cash",
+  reference: "Synthetic checkout " + randomUUID(),
+  expected_total: "60",
+  tendered: "100",
+  ...overrides,
+});
+async function wholesale(price: string | null = "12.5") {
+  await sale({
+    action: "product",
+    id: product,
+    version: 1,
+    name: "Synthetic juice",
+    sku: "SYN-250",
+    size_ml: 250,
+    price: "20",
+    wholesale_price: price,
+    active: true,
+  });
+}
+it("uses reviewed wholesale prices and rejects an unconfigured price channel", async () => {
+  await rejected(
+    () =>
+      sale({
+        action: "draft",
+        id: invoice,
+        version: 0,
+        customer_id: customer,
+        date: "2026-12-24",
+        due_date: "2026-12-31",
+        pricing: "wholesale",
+        lines: [{ product_id: product, quantity: "3" }],
+      }),
+    /not configured/,
+  );
+  await wholesale();
+  await sale({
+    action: "draft",
+    id: invoice,
+    version: 0,
+    customer_id: customer,
+    date: "2026-12-24",
+    due_date: "2026-12-31",
+    pricing: "wholesale",
+    lines: [{ product_id: product, quantity: "3" }],
+  });
+  const s = await snap();
+  expect(s.sales.invoices[0]).toMatchObject({
+    pricing: "wholesale",
+    total: "37.5000",
+  });
+  expect(s.sales.products[0].wholesale_price).toBe("12.5000");
+});
+it("cashiers record paid POS sales atomically with exact cash change and stock cost", async () => {
+  await currentPeriod();
+  await opening();
+  await make({ expiry: "2099-12-31" });
+  await user(sales);
+  const command = checkout(),
+    key = randomUUID();
+  await flow(command, key);
+  await flow(command, key);
+  await rejected(() => flow({ ...command, tendered: "101" }, key), /Retry key/);
+  await rejected(
+    () => sale({ action: "post", id: command.invoice_id, version: 2 }),
+    /Not authorized/,
+  );
+  await rejected(
+    () =>
+      db.query("select cane_private.invoice_post_internal($1,$2,1,$3)", [
+        c,
+        command.invoice_id,
+        randomUUID(),
+      ]),
+    /permission denied/,
+  );
+  const s = (
+    await db.query<{ s: any }>("select public.sales_snapshot($1) s", [c])
+  ).rows[0].s;
+  expect(s.invoices[0]).toMatchObject({
+    state: "posted",
+    total: "60.0000",
+    paid: "60.0000",
+    credited: "0",
+  });
+  expect(s.checkouts).toHaveLength(1);
+  expect(s.checkouts[0]).toMatchObject({
+    tendered: "100.0000",
+    change: "40.0000",
+  });
+  await user();
+  const b = await snap();
+  expect(
+    b.operations.lots.find((l: any) => l.code === "SYN-FIN-LOT")
+      .remaining_value,
+  ).toBe("1.0000");
+});
+it("rolls back checkout drafts, numbering and stock on price, tender or inventory failure", async () => {
+  await currentPeriod();
+  await opening();
+  await make({ expiry: "2099-12-31" });
+  const before = await snap();
+  await rejected(
+    () => flow(checkout({ expected_total: "59" })),
+    /price changed/,
+  );
+  await rejected(() => flow(checkout({ tendered: "59" })), /cover/);
+  await rejected(
+    () => flow(checkout({ method: "bank", tendered: "100" })),
+    /only cash/,
+  );
+  await rejected(
+    () =>
+      flow(
+        checkout({
+          lines: [{ product_id: product, quantity: "5" }],
+          expected_total: "100",
+          tendered: "100",
+        }),
+      ),
+    /Insufficient/,
+  );
+  const after = await snap();
+  expect(after.sales.invoices).toHaveLength(0);
+  expect(after.ledger.journals).toHaveLength(before.ledger.journals.length);
+  expect(after.operations.lots).toEqual(before.operations.lots);
+});
+it("enforces checkout tenant/role boundaries and expired-stock protection", async () => {
+  await currentPeriod();
+  await opening();
+  await make({ expiry: "2026-12-26" });
+  await rejected(() => flow(checkout()), /Insufficient/);
+  await rejected(() => flow(checkout(), randomUUID(), other), /Not authorized/);
+  await user(production);
+  await rejected(() => flow(checkout()), /Not authorized/);
+  await user(sales);
+  await rejected(() => flow({ action: "credit", id: randomUUID() }), /Finance/);
+});
+it("posts unpaid-balance credit allowances without restocking and prevents overcollection", async () => {
+  await currentPeriod();
+  await opening();
+  await make({ expiry: "2099-12-31" });
+  await draft();
+  await post();
+  const note = randomUUID(),
+    key = randomUUID();
+  const command = {
+    action: "credit",
+    id: note,
+    invoice_id: invoice,
+    date: actualToday(),
+    reference: "SYN-CREDIT",
+    reason: "Synthetic commercial allowance; no stock return",
+    amount: "20",
+    expected_due: "60",
+  };
+  await flow(command, key);
+  await flow(command, key);
+  await rejected(
+    () =>
+      sale({
+        action: "receipt",
+        id: randomUUID(),
+        invoice_id: invoice,
+        date: actualToday(),
+        amount: "41",
+        method: "bank",
+        reference: "Too much",
+      }),
+    /outstanding/,
+  );
+  await sale({
+    action: "receipt",
+    id: randomUUID(),
+    invoice_id: invoice,
+    date: actualToday(),
+    amount: "40",
+    method: "bank",
+    reference: "Synthetic net payment",
+  });
+  let s = await snap();
+  expect(s.sales.invoices[0]).toMatchObject({
+    paid: "40.0000",
+    credited: "20.0000",
+  });
+  expect(
+    s.operations.lots.find((l: any) => l.code === "SYN-FIN-LOT").remaining,
+  ).toBe("1.0000");
+  await rejected(
+    () =>
+      flow({
+        ...command,
+        id: randomUUID(),
+        reference: "Overcredit",
+        expected_due: "0",
+        amount: "1",
+      }),
+    /unpaid balance/,
+  );
+  await rejected(
+    () =>
+      sale({
+        action: "cancel",
+        id: invoice,
+        date: actualToday(),
+        reason: "Synthetic cancel",
+      }),
+    /credit notes/,
+  );
+  await rejected(
+    () =>
+      db.query("select public.reverse_journal($1,$2,$3,$4,$5)", [
+        c,
+        s.sales.credits[0].journal_id,
+        randomUUID(),
+        actualToday(),
+        "Synthetic correction",
+      ]),
+    /credit note correction/,
+  );
+  await flow({
+    action: "reverse_credit",
+    id: note,
+    date: actualToday(),
+    reason: "Synthetic reviewed reversal",
+  });
+  s = await snap();
+  expect(s.sales.invoices[0].credited).toBe("0");
+  expect(s.sales.credits[0].reversal_id).toBeTruthy();
+});
+it("rejects stale reviewed balances and preserves immutable credit facts", async () => {
+  await opening();
+  await make({ expiry: "2099-12-31" });
+  await draft();
+  await post();
+  const command = {
+    action: "credit",
+    id: randomUUID(),
+    invoice_id: invoice,
+    date: "2026-12-24",
+    reference: "SYN-CREDIT-FACTS",
+    reason: "Synthetic allowance",
+    amount: "0.0001",
+    expected_due: "59",
+  };
+  await rejected(() => flow(command), /balance changed/);
+  await flow({ ...command, expected_due: "60" });
+  await db.exec("reset role");
+  await rejected(
+    () =>
+      db.query("update public.sales_credit_notes set amount=2 where id=$1", [
+        command.id,
+      ]),
+    /immutable/,
+  );
+  await user();
+  const s = await snap();
+  expect(s.sales.credits[0].amount).toBe("0.0001");
+});
+const schedule = (overrides: Record<string, unknown> = {}) => ({
+  action: "schedule_save",
+  id: randomUUID(),
+  version: 0,
+  name: "Synthetic recurring order",
+  customer_id: customer,
+  pricing: "retail",
+  lines: [{ product_id: product, quantity: "1" }],
+  starts_on: "2024-01-31",
+  ends_on: null,
+  interval_months: 1,
+  terms_days: 7,
+  active: true,
+  ...overrides,
+});
+it("generates recurring drafts once, clamps month-end dates and uses current reviewed prices", async () => {
+  const d = schedule();
+  await flow(d);
+  const key = randomUUID(),
+    generate = {
+      action: "schedule_generate",
+      id: d.id,
+      version: 1,
+      invoice_id: randomUUID(),
+    };
+  await flow(generate, key);
+  await flow(generate, key);
+  let s = await snap();
+  expect(s.sales.schedules[0].next_date).toBe("2024-02-29");
+  expect(s.sales.invoices[0].due_date).toBe("2024-02-07");
+  await sale({
+    action: "product",
+    id: product,
+    version: 1,
+    name: "Synthetic juice",
+    sku: "SYN-250",
+    size_ml: 250,
+    price: "25",
+    active: true,
+  });
+  await flow({
+    action: "schedule_generate",
+    id: d.id,
+    version: 2,
+    invoice_id: randomUUID(),
+  });
+  s = await snap();
+  expect(s.sales.schedules[0].next_date).toBe("2024-03-31");
+  expect(
+    s.sales.invoices.find((i: any) => i.invoice_date === "2024-02-29").total,
+  ).toBe("25.0000");
+  expect(s.sales.occurrences).toHaveLength(2);
+  expect(s.ledger.journals).toHaveLength(0);
+  await rejected(
+    () => flow({ ...d, version: 3, interval_months: 2 }),
+    /cadence is immutable/,
+  );
+});
+it("does not generate future or paused schedules and freezes reviewed wholesale quotations", async () => {
+  const d = schedule({ starts_on: "2099-01-31" });
+  await flow(d);
+  await rejected(
+    () =>
+      flow({
+        action: "schedule_generate",
+        id: d.id,
+        version: 1,
+        invoice_id: randomUUID(),
+      }),
+    /No due active/,
+  );
+  await wholesale("15");
+  const q = planDraft("quotation", {
+    pricing: "wholesale",
+    party_id: customer,
+    lines: [{ product_id: product, quantity: "2" }],
+  });
+  await plan(q);
+  await plan({ action: "issue", id: q.id, kind: q.kind, version: 1 });
+  await plan({
+    action: "convert",
+    id: q.id,
+    kind: q.kind,
+    version: 2,
+    result_id: invoice,
+    date: "2026-12-24",
+    due_date: "2026-12-31",
+  });
+  const s = await snap();
+  expect(s.sales.invoices[0]).toMatchObject({
+    pricing: "wholesale",
+    total: "30.0000",
+  });
+});
+it("restores checkout, credit and recurring source records with exact amounts", async () => {
+  await currentPeriod();
+  await opening();
+  await make({ expiry: "2099-12-31" });
+  await flow(
+    checkout({
+      lines: [{ product_id: product, quantity: "1" }],
+      expected_total: "20",
+      tendered: "20",
+    }),
+  );
+  await sale({
+    action: "draft",
+    id: invoice,
+    version: 0,
+    customer_id: customer,
+    date: actualToday(),
+    due_date: actualToday(),
+    lines: [{ product_id: product, quantity: "3" }],
+  });
+  await post();
+  await flow({
+    action: "credit",
+    id: randomUUID(),
+    invoice_id: invoice,
+    date: actualToday(),
+    reference: "SYN-RESTORE-CN",
+    reason: "Synthetic credit allowance",
+    amount: "5",
+    expected_due: "60",
+  });
+  const d = schedule();
+  await flow(d);
+  await flow({
+    action: "schedule_generate",
+    id: d.id,
+    version: 1,
+    invoice_id: randomUUID(),
+  });
+  const exported = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  exported.files = [];
+  const { recoveryTarget } = await import("./recovery-fixture"),
+    { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin]);
+  try {
+    const restored = await restoreCompany(target, exported);
+    expect(restored.inventoryReconciled).toBe(true);
+    expect(restored.counts.pos_sales).toBe(1);
+    expect(restored.counts.sales_credit_notes).toBe(1);
+    expect(restored.counts.sales_schedule_occurrences).toBe(1);
+  } finally {
+    await target.close();
+  }
+});
+it("keeps dated receivables and revenue aligned through a credit and its reversal", async () => {
+  await opening();
+  await make();
+  await draft();
+  await post();
+  const id = randomUUID();
+  await flow({
+    action: "credit",
+    id,
+    invoice_id: invoice,
+    date: "2026-12-25",
+    reference: "SYN-DATED-CN",
+    reason: "Synthetic dated allowance",
+    amount: "10",
+    expected_due: "60",
+  });
+  await flow({
+    action: "reverse_credit",
+    id,
+    date: "2026-12-26",
+    reason: "Synthetic dated correction",
+  });
+  const s = await snap();
+  const { parseSnapshot } = await import("../src/features/accounting/api"),
+    { parseSales } = await import("../src/features/sales/model"),
+    { parseOperations, summarize } =
+      await import("../src/features/operations/model"),
+    { reportAt } = await import("../src/features/operations/reports");
+  const b = {
+    ledger: parseSnapshot(s.ledger),
+    sales: parseSales(s.sales),
+    operations: parseOperations(s.operations),
+  };
+  for (const [date, ar, revenue] of [
+    ["2026-12-24", 600000n, 600000n],
+    ["2026-12-25", 500000n, 500000n],
+    ["2026-12-26", 600000n, 600000n],
+  ] as const) {
+    const r = reportAt(b, "2026-12-01", date);
+    expect(summarize(r.snapshot).ar).toBe(ar);
+    expect(r.revenue).toBe(revenue);
+    expect(summarize(r.snapshot).balanceDifference).toBe(0n);
+  }
+});
