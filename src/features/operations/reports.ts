@@ -53,7 +53,15 @@ export function reportAt(b: BusinessState, from: string, to: string) {
               r.receipt_date <= to &&
               (!r.reversal_id || reversalDate(r.reversal_id)! > to),
           )
-          .reduce((n, r) => n + units(r.amount), 0n),
+          .reduce((n, r) => n + units(r.amount), 0n) -
+          (b.sales.returns ?? [])
+            .filter(
+              (r) =>
+                r.invoice_id === i.id &&
+                r.date <= to &&
+                (!r.reversal_id || reversalDate(r.reversal_id)! > to),
+            )
+            .reduce((n, r) => n + units(r.refund), 0n),
       ),
     }));
   const events = b.operations.events
@@ -174,6 +182,30 @@ export function reportAt(b: BusinessState, from: string, to: string) {
         p.cost += units(x.cost) * sign;
         profitByProduct.set(product, p);
       }
+    }
+  }
+  // Stock-linked credits carry product attribution; amount-only allowances remain unassigned.
+  for (const r of b.sales.returns ?? []) {
+    const reversed = r.reversal_id ? reversalDate(r.reversal_id) : null;
+    const sign = BigInt(
+      Number(r.date >= from && r.date <= to) -
+        Number(!!reversed && reversed >= from && reversed <= to),
+    );
+    for (const l of r.lines) {
+      const p = profitByProduct.get(l.product_id) ?? {
+        name:
+          b.sales.products.find((p) => p.id === l.product_id)?.name ??
+          l.product_id,
+        quantity: 0n,
+        revenue: 0n,
+        cost: 0n,
+      };
+      p.quantity -= BigInt(l.quantity) * sign;
+      p.revenue -= units(l.amount) * sign;
+      if (r.disposition === "restock")
+        p.cost -=
+          (l.allocations ?? []).reduce((n, a) => n + units(a.cost), 0n) * sign;
+      profitByProduct.set(l.product_id, p);
     }
   }
   const cashIds = b.sales.settings

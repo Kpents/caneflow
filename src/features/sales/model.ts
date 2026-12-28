@@ -71,6 +71,38 @@ export interface CreditNote {
   journal_id: string;
   reversal_id: string | null;
 }
+export interface SalesReturn {
+  id: string;
+  invoice_id: string;
+  date: string;
+  reference: string;
+  reason: string;
+  disposition: "restock" | "discard";
+  return_number: number;
+  amount: string;
+  refund: string;
+  cost: string | null;
+  method: string | null;
+  credit_id: string;
+  event_id: string;
+  refund_journal_id: string | null;
+  reversal_id: string | null;
+  refund_reversal_id: string | null;
+  lines: {
+    product_id: string;
+    quantity: string;
+    price: string;
+    amount: string;
+    allocations?: {
+      source_index: number;
+      source_lot: string;
+      item_id: string;
+      quantity: string;
+      cost: string;
+      return_lot: string | null;
+    }[];
+  }[];
+}
 export interface Checkout {
   id: string;
   invoice_id: string;
@@ -106,6 +138,16 @@ export function outstanding(i: Invoice) {
   return units(i.total) - units(i.paid) - units(i.credited ?? "0");
 }
 export interface SalesState {
+  return_sources?: {
+    invoice_id: string;
+    product_id: string;
+    source_index: number;
+    lot_id: string;
+    code: string;
+    expiry: string | null;
+    remaining: string;
+  }[];
+  returns?: SalesReturn[];
   credits?: CreditNote[];
   checkouts?: Checkout[];
   schedules?: SalesSchedule[];
@@ -173,6 +215,25 @@ export function parseSales(value: unknown): SalesState {
     units(r.amount);
   }
   for (const c of s.credits ?? []) units(c.amount);
+  for (const r of s.returns ?? []) {
+    if (
+      typeof r.amount !== "string" ||
+      typeof r.refund !== "string" ||
+      !Array.isArray(r.lines)
+    )
+      throw new Error("Invalid return response.");
+    if (units(r.refund) > units(r.amount) || units(r.refund) < 0n)
+      throw new Error("Invalid refund amount.");
+    if (r.cost !== null) units(r.cost);
+    for(const l of r.lines) if(lineTotal(l.price,l.quantity)!==decimal(units(l.amount)))throw new Error("Invalid returned product amount.");
+    if (
+      r.lines.reduce(
+        (n, l) => n + units(lineTotal(l.price, l.quantity)),
+        0n,
+      ) !== units(r.amount)
+    )
+      throw new Error("Invalid return line totals.");
+  }
   for (const c of s.checkouts ?? []) {
     units(c.tendered);
     units(c.change);

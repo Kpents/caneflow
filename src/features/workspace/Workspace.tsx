@@ -18,6 +18,7 @@ import {
 import { supabase } from "../../lib/supabase";
 import { Logo } from "../../components/Logo";
 import { Button } from "../../components/ui/button";
+const SalesReturns = lazy(() => import("../sales/SalesReturns"));
 const StaffAcceptance = lazy(() => import("../acceptance/StaffAcceptance"));
 import { connectAcceptance } from "../acceptance/api";
 const StaffSetup = lazy(() => import("../setup/StaffSetup"));
@@ -294,6 +295,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
         "production",
         "reports",
         "data_setup",
+        "returns",
         "acceptance",
         "quotation",
         "purchase_order",
@@ -305,13 +307,22 @@ function CompanyWorkspace({ session }: { session: Session }) {
         ...(company?.role === "administrator" ? ["setup", "recovery"] : []),
       ]
     : company?.role === "sales"
-      ? ["sales", "pos", "recurring", "credits", "quotation", "acceptance"]
+      ? [
+          "sales",
+          "pos",
+          "recurring",
+          "credits",
+          "quotation",
+          "acceptance",
+          "returns",
+        ]
       : company?.role === "production"
         ? ["inventory", "production", "production_order", "acceptance"]
         : company?.role === "inventory"
           ? ["inventory", "acceptance"]
           : [];
   const advancedViews = [
+    "returns",
     "acceptance",
     "data_setup",
     "recurring",
@@ -329,6 +340,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
   const viewLabels: Record<string, string> = {
     overview: "Live overview",
     acceptance: "Staff acceptance testing",
+    returns: "Sales returns & refunds",
     data_setup: "Data setup & import",
     pos: "POS checkout",
     recurring: "Recurring invoice drafts",
@@ -443,7 +455,15 @@ function CompanyWorkspace({ session }: { session: Session }) {
               </select>
             </label>
           )}
-          {company && acceptanceConnection && view === "acceptance" ? (
+          {company && salesConnection && view === "returns" ? (
+            <Suspense fallback={<p role="status">Loading returns…</p>}>
+              <SalesReturns
+                key={company.id + company.role}
+                connection={salesConnection}
+                company={company}
+              />
+            </Suspense>
+          ) : company && acceptanceConnection && view === "acceptance" ? (
             <Suspense fallback={<p role="status">Loading acceptance tools…</p>}>
               <StaffAcceptance
                 key={company.id + company.role}

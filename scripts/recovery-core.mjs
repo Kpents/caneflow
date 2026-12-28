@@ -21,6 +21,7 @@ export const recoveryTables = [
   "recipes",
   "operation_events",
   "stock_lots",
+  "sales_returns",
   "company_profiles",
   "bank_reconciliations",
   "receipt_attachments",
@@ -40,6 +41,7 @@ export const recoveryTables = [
   "cash_flow_requests",
   "setup_requests",
   "acceptance_requests",
+  "return_requests",
 ];
 export function verifyManifest(backup) {
   assert.equal(
