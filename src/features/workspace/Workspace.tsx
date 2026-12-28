@@ -18,6 +18,8 @@ import {
 import { supabase } from "../../lib/supabase";
 import { Logo } from "../../components/Logo";
 import { Button } from "../../components/ui/button";
+const StockCounts = lazy(() => import("../operations/StockCounts"));
+import { connectCounts } from "../operations/count-api";
 const SalesReturns = lazy(() => import("../sales/SalesReturns"));
 const StaffAcceptance = lazy(() => import("../acceptance/StaffAcceptance"));
 import { connectAcceptance } from "../acceptance/api";
@@ -268,6 +270,10 @@ function CompanyWorkspace({ session }: { session: Session }) {
     () => (company ? connectEvidence(supabase!, company.id) : undefined),
     [company],
   );
+  const countConnection = useMemo(
+    () => (company ? connectCounts(supabase!, company.id) : undefined),
+    [company],
+  );
   const acceptanceConnection = useMemo(
     () => (company ? connectAcceptance(supabase!, company.id) : undefined),
     [company],
@@ -295,6 +301,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
         "production",
         "reports",
         "data_setup",
+        "counts",
         "returns",
         "acceptance",
         "quotation",
@@ -319,9 +326,10 @@ function CompanyWorkspace({ session }: { session: Session }) {
       : company?.role === "production"
         ? ["inventory", "production", "production_order", "acceptance"]
         : company?.role === "inventory"
-          ? ["inventory", "acceptance"]
+          ? ["inventory", "acceptance", "counts"]
           : [];
   const advancedViews = [
+    "counts",
     "returns",
     "acceptance",
     "data_setup",
@@ -341,6 +349,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
     overview: "Live overview",
     acceptance: "Staff acceptance testing",
     returns: "Sales returns & refunds",
+    counts: "Stock counts & adjustments",
     data_setup: "Data setup & import",
     pos: "POS checkout",
     recurring: "Recurring invoice drafts",
@@ -455,7 +464,18 @@ function CompanyWorkspace({ session }: { session: Session }) {
               </select>
             </label>
           )}
-          {company && salesConnection && view === "returns" ? (
+          {company &&
+          countConnection &&
+          view === "counts" &&
+          (finance || company.role === "inventory") ? (
+            <Suspense fallback={<p role="status">Loading stock counts…</p>}>
+              <StockCounts
+                key={company.id + company.role}
+                connection={countConnection}
+                company={company}
+              />
+            </Suspense>
+          ) : company && salesConnection && view === "returns" ? (
             <Suspense fallback={<p role="status">Loading returns…</p>}>
               <SalesReturns
                 key={company.id + company.role}

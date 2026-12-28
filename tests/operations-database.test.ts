@@ -223,6 +223,553 @@ async function parseReturnBusiness(s: any) {
     operations: parseOperations(s.operations),
   };
 }
+async function countCommand(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.count_command($1,$2,$3::jsonb) id",
+      [tenant, key, JSON.stringify(command)],
+    )
+  ).rows[0].id;
+}
+async function countSnapshot(tenant = c) {
+  return (
+    await db.query<{ s: any }>("select public.count_snapshot($1) s", [tenant])
+  ).rows[0].s;
+}
+async function countDraft(lines?: any[]) {
+  await opening();
+  await countCommand({
+    action: "settings",
+    id: c,
+    variance_account: accounts.waste,
+  });
+  const data = await countSnapshot(),
+    rawLot = data.lots.find((l: any) => l.item_id === raw),
+    packLot = data.lots.find((l: any) => l.item_id === pack);
+  await user(inventory);
+  const rid = randomUUID();
+  await countCommand({
+    action: "save",
+    id: rid,
+    version: 0,
+    date: "2026-12-24",
+    reference: "SYN-COUNT-" + rid,
+    notes: "Synthetic independently checked physical lot count",
+    lines: lines ?? [
+      { lot_id: rawLot.id, expected_remaining: "20", counted: "18" },
+      { lot_id: packLot.id, expected_remaining: "100", counted: "102" },
+    ],
+  });
+  return { rid, rawLot, packLot };
+}
+it("posts an independently approved specific-lot count with exact loss/gain and recoverable immutable history", async () => {
+  const { rid, rawLot, packLot } = await countDraft();
+  await countCommand({ action: "submit", id: rid, version: 1 });
+  const limited = await countSnapshot();
+  expect(limited.counts[0].lines[0]).not.toHaveProperty("expected_value");
+  expect(limited.settings).toBeNull();
+  expect(limited.accounts).toHaveLength(0);
+  await rejected(
+    () =>
+      countCommand({
+        action: "approve",
+        id: rid,
+        version: 2,
+        gain_costs: [],
+        reason: "Synthetic self approval",
+        confirmed: true,
+      }),
+    /Finance reviewer/,
+  );
+  await user();
+  const approval = {
+      action: "approve",
+      id: rid,
+      version: 2,
+      gain_costs: [{ lot_id: packLot.id, unit_cost: "0.5" }],
+      reason: "Synthetic independent review of losses and found packaging",
+      confirmed: true,
+    },
+    key = randomUUID();
+  await countCommand(approval, key);
+  await countCommand(approval, key);
+  const snapshot = await snap(),
+    count = (await countSnapshot()).counts[0];
+  expect(count).toMatchObject({
+    state: "posted",
+    version: 3,
+    reported_by: inventory,
+    submitted_by: inventory,
+    reviewed_by: admin,
+  });
+  expect(
+    snapshot.operations.lots.find((l: any) => l.id === rawLot.id),
+  ).toMatchObject({ remaining: "18.0000", remaining_value: "36.0000" });
+  expect(
+    snapshot.operations.lots.find((l: any) => l.event_id === count.event_id),
+  ).toMatchObject({ remaining: "2.0000", remaining_value: "1.0000" });
+  const { summarize } = await import("../src/features/operations/model"),
+    { reportAt } = await import("../src/features/operations/reports");
+  const b = await parseReturnBusiness(snapshot);
+  expect(summarize(b).stockValue).toBe(870000n);
+  expect(
+    reportAt(b, "2026-12-01", "2026-12-24").snapshot.operations.lots.find(
+      (l) => l.id === rawLot.id,
+    )?.remaining,
+  ).toBe("18.0000");
+  await rejected(
+    () => countCommand({ ...approval, reason: "Changed payload" }, key),
+    /retry key conflicts/,
+  );
+  await rejected(
+    () =>
+      countCommand({
+        action: "settings",
+        id: c,
+        variance_account: accounts.expense,
+      }),
+    /freeze/,
+  );
+  await rejected(
+    () =>
+      cmd({
+        action: "reverse",
+        id: randomUUID(),
+        event_id: count.event_id,
+        date: "2026-12-24",
+        reference: "SYN-BYPASS-COUNT",
+        reason: "Synthetic bypass",
+      }),
+    /linked.*count correction/,
+  );
+  const exported = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  exported.files = [];
+  const { recoveryTarget } = await import("./recovery-fixture"),
+    { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin, production, inventory, sales]);
+  try {
+    const restored = await restoreCompany(target, exported);
+    expect(restored.counts.stock_counts).toBe(1);
+    expect(restored.inventoryReconciled).toBe(true);
+  } finally {
+    await target.close();
+  }
+  await db.exec("reset role");
+  await rejected(
+    () =>
+      db.query(
+        "update public.stock_counts set notes='Changed history' where id=$1",
+        [rid],
+      ),
+    /immutable/,
+  );
+  await user();
+  await countCommand({
+    action: "reverse",
+    id: rid,
+    version: 3,
+    date: "2026-12-25",
+    reason: "Synthetic physical adjustment correction independently reviewed",
+  });
+  expect((await countSnapshot()).counts[0]).toMatchObject({
+    state: "reversed",
+    reviewed_by: admin,
+    corrected_by: admin,
+    review_note: "Synthetic independent review of losses and found packaging",
+    correction_note:
+      "Synthetic physical adjustment correction independently reviewed",
+  });
+  await user(inventory);
+  expect((await countSnapshot()).counts[0]).toMatchObject({
+    review_note: null,
+    correction_note: null,
+  });
+  await user();
+  expect(
+    (await snap()).operations.lots.find((l: any) => l.id === rawLot.id)
+      .remaining,
+  ).toBe("20.0000");
+}, 30000);
+it("denies self-approval by a finance preparer and rejects stale quantity/cost snapshots before posting", async () => {
+  const { rid, rawLot } = await countDraft();
+  await user();
+  await rejected(
+    () => countCommand({ action: "submit", id: rid, version: 1 }),
+    /reporting worker/,
+  );
+  await user(inventory);
+  await countCommand({ action: "submit", id: rid, version: 1 });
+  await user();
+  await make();
+  await rejected(
+    () =>
+      countCommand({
+        action: "approve",
+        id: rid,
+        version: 2,
+        gain_costs: [],
+        reason: "Synthetic stale count",
+        confirmed: true,
+      }),
+    /quantity or cost changed/,
+  );
+  expect((await countSnapshot()).counts[0].state).toBe("submitted");
+  const own = randomUUID(),
+    lot = (await countSnapshot()).lots.find((l: any) => l.id === rawLot.id);
+  await countCommand({
+    action: "save",
+    id: own,
+    version: 0,
+    reference: "SYN-SELF-COUNT",
+    date: "2026-12-24",
+    notes: "Synthetic finance preparer count",
+    lines: [
+      {
+        lot_id: lot.id,
+        expected_remaining: lot.remaining,
+        counted: lot.remaining,
+      },
+    ],
+  });
+  await countCommand({ action: "submit", id: own, version: 1 });
+  await rejected(
+    () =>
+      countCommand({
+        action: "approve",
+        id: own,
+        version: 2,
+        gain_costs: [],
+        reason: "Synthetic self review",
+        confirmed: true,
+      }),
+    /different finance reviewer/,
+  );
+});
+it("requires explicit found-stock costs, rejects forged and duplicate lots, and preserves period/role/tenant gates", async () => {
+  const { rid, rawLot, packLot } = await countDraft();
+  await countCommand({ action: "submit", id: rid, version: 1 });
+  await user();
+  const command = {
+    action: "approve",
+    id: rid,
+    version: 2,
+    reason: "Synthetic count review",
+    confirmed: true,
+    gain_costs: [],
+  };
+  await rejected(() => countCommand(command), /positive unit cost/);
+  await rejected(
+    () =>
+      countCommand({
+        ...command,
+        gain_costs: [{ lot_id: rawLot.id, unit_cost: "2" }],
+      }),
+    /positive counted differences/,
+  );
+  expect((await countSnapshot()).counts[0].state).toBe("submitted");
+  expect(
+    (await snap()).operations.lots.find((l: any) => l.id === rawLot.id)
+      .remaining,
+  ).toBe("20.0000");
+  await db.exec(
+    `reset role;update public.fiscal_periods set locked=true where company_id='${c}';`,
+  );
+  await user();
+  await rejected(
+    () =>
+      countCommand({
+        ...command,
+        gain_costs: [{ lot_id: packLot.id, unit_cost: "0.5" }],
+      }),
+    /open fiscal period/,
+  );
+  await user(sales);
+  await rejected(() => countSnapshot(), /count access/);
+  await rejected(() => countCommand(command), /count access/);
+  await user();
+  await rejected(() => countSnapshot(other), /count access/);
+  await db.exec("set local role anon");
+  await rejected(() => countSnapshot(), /permission denied/);
+  await user();
+  await rejected(
+    () => db.query("select * from public.stock_counts"),
+    /permission denied/,
+  );
+});
+it("records independently confirmed no-variance counts without fabricating a financial journal", async () => {
+  const { rid } = await countDraft();
+  await countCommand({
+    action: "cancel",
+    id: rid,
+    version: 1,
+    reason: "Synthetic replaced physical count",
+  });
+  const state = await countSnapshot(),
+    lot = state.lots[0],
+    noChange = randomUUID();
+  await countCommand({
+    action: "save",
+    id: noChange,
+    version: 0,
+    date: "2026-12-24",
+    reference: "SYN-NO-VARIANCE",
+    notes: "Synthetic no variance physical count",
+    lines: [
+      {
+        lot_id: lot.id,
+        expected_remaining: lot.remaining,
+        counted: lot.remaining,
+      },
+    ],
+  });
+  await countCommand({ action: "submit", id: noChange, version: 1 });
+  await user();
+  const before = (await snap()).ledger.journals.length;
+  await countCommand({
+    action: "approve",
+    id: noChange,
+    version: 2,
+    gain_costs: [],
+    confirmed: true,
+    reason: "Synthetic independently verified matching stock",
+  });
+  expect((await snap()).ledger.journals).toHaveLength(before);
+  expect(
+    (await countSnapshot()).counts.find((r: any) => r.id === noChange),
+  ).toMatchObject({ state: "posted", event_id: null });
+});
+it("protects found stock from reversal after downstream use and preserves dated controls after correction", async () => {
+  await opening();
+  await countCommand({
+    action: "settings",
+    id: c,
+    variance_account: accounts.waste,
+  });
+  await cmd({
+    action: "waste",
+    id: randomUUID(),
+    date: "2026-12-24",
+    reference: "SYN-EMPTY-RAW",
+    item_id: raw,
+    quantity: "20",
+    notes: "Synthetic approved raw disposal",
+  });
+  const lot = (await countSnapshot()).lots.find((l: any) => l.item_id === raw);
+  await user(inventory);
+  const rid = randomUUID();
+  await countCommand({
+    action: "save",
+    id: rid,
+    version: 0,
+    date: "2026-12-25",
+    reference: "SYN-FOUND-RAW",
+    notes: "Synthetic found raw stock",
+    lines: [{ lot_id: lot.id, expected_remaining: "0", counted: "2" }],
+  });
+  await countCommand({ action: "submit", id: rid, version: 1 });
+  await user();
+  await countCommand({
+    action: "approve",
+    id: rid,
+    version: 2,
+    gain_costs: [{ lot_id: lot.id, unit_cost: "2" }],
+    confirmed: true,
+    reason: "Synthetic independently reviewed found stock",
+  });
+  const disposal = randomUUID();
+  await cmd({
+    action: "waste",
+    id: disposal,
+    date: "2026-12-25",
+    reference: "SYN-USED-FOUND",
+    item_id: raw,
+    quantity: "1",
+    notes: "Synthetic later disposal",
+  });
+  await rejected(
+    () =>
+      countCommand({
+        action: "reverse",
+        id: rid,
+        version: 3,
+        date: "2026-12-25",
+        reason: "Synthetic premature correction",
+      }),
+    /Found stock has been used/,
+  );
+  await cmd({
+    action: "reverse",
+    id: randomUUID(),
+    event_id: disposal,
+    date: "2026-12-25",
+    reference: "SYN-UNDO-USE",
+    reason: "Synthetic downstream correction",
+  });
+  await countCommand({
+    action: "reverse",
+    id: rid,
+    version: 3,
+    date: "2026-12-26",
+    reason: "Synthetic reviewed count correction",
+  });
+  const run = await newAcceptance();
+  await acceptance(observed(run, "reports"));
+  expect((await acceptanceSnapshot(run)).results[0].evidence).toMatchObject({
+    valid: true,
+    stock_difference: "0.0000",
+  });
+});
+it("rejects forged count actors, duplicate/foreign lots, fractional pieces and stale draft quantities", async () => {
+  const { rawLot, packLot } = await countDraft();
+  const base = {
+    action: "save",
+    id: randomUUID(),
+    version: 0,
+    reference: "SYN-BAD-COUNT",
+    date: "2026-12-24",
+    notes: "Synthetic validation of count inputs",
+    lines: [{ lot_id: rawLot.id, expected_remaining: "20", counted: "19" }],
+  };
+  await rejected(
+    () => countCommand({ ...base, reported_by: admin }),
+    /Unexpected/,
+  );
+  await rejected(
+    () =>
+      countCommand({
+        ...base,
+        lines: [
+          { lot_id: randomUUID(), expected_remaining: "0", counted: "1" },
+        ],
+      }),
+    /Company stock lot/,
+  );
+  await rejected(
+    () => countCommand({ ...base, lines: [base.lines[0], base.lines[0]] }),
+    /each company lot once/,
+  );
+  await rejected(
+    () =>
+      countCommand({
+        ...base,
+        lines: [
+          { lot_id: packLot.id, expected_remaining: "100", counted: "99.5" },
+        ],
+      }),
+    /whole numbers/,
+  );
+  await rejected(
+    () =>
+      countCommand({
+        ...base,
+        lines: [{ lot_id: rawLot.id, expected_remaining: "21", counted: "19" }],
+      }),
+    /quantity changed/,
+  );
+  await rejected(
+    () =>
+      countCommand({ ...base, lines: [{ ...base.lines[0], unit_cost: "1" }] }),
+    /expected quantity and physical count only/,
+  );
+});
+it("rejects stale value-only changes and refuses artificial journals for zero-valued count differences", async () => {
+  await opening();
+  const batch = await make();
+  await countCommand({
+    action: "settings",
+    id: c,
+    variance_account: accounts.waste,
+  });
+  const lot = (await countSnapshot()).lots.find(
+    (l: any) => l.event_id === batch,
+  );
+  await user(inventory);
+  const rid = randomUUID();
+  await countCommand({
+    action: "save",
+    id: rid,
+    version: 0,
+    date: "2026-12-24",
+    reference: "SYN-COST-STALE",
+    notes: "Synthetic value-only change verification",
+    lines: [{ lot_id: lot.id, expected_remaining: "4", counted: "3" }],
+  });
+  await countCommand({ action: "submit", id: rid, version: 1 });
+  await user();
+  const expense = randomUUID();
+  await cmd({
+    action: "expense",
+    id: expense,
+    date: "2026-12-24",
+    reference: "SYN-COUNT-OVERHEAD",
+    supplier_id: supplier,
+    due_date: "2026-12-31",
+    expense_account: accounts.expense,
+    amount: "4",
+    notes: "Synthetic reviewed overhead",
+  });
+  await cmd({
+    action: "cost_allocation",
+    id: randomUUID(),
+    date: "2026-12-24",
+    reference: "SYN-COUNT-ALLOCATION",
+    expense_id: expense,
+    batch_id: batch,
+    category: "overhead",
+    amount: "4",
+  });
+  await rejected(
+    () =>
+      countCommand({
+        action: "approve",
+        id: rid,
+        version: 2,
+        gain_costs: [],
+        confirmed: true,
+        reason: "Synthetic stale cost approval",
+      }),
+    /quantity or cost changed/,
+  );
+  await db.exec("reset role");
+  const freeLot = randomUUID();
+  await db.query(
+    "insert into public.stock_lots(id,company_id,item_id,event_id,code,received_on,quantity,remaining,value,remaining_value) values($1,$2,$3,$4,'SYN-ZERO-VALUE','2026-12-24',1,1,0,0)",
+    [freeLot, c, finished, batch],
+  );
+  await user(inventory);
+  const zero = randomUUID();
+  await countCommand({
+    action: "save",
+    id: zero,
+    version: 0,
+    date: "2026-12-24",
+    reference: "SYN-ZERO-VALUE-COUNT",
+    notes: "Synthetic zero-valued lot difference",
+    lines: [{ lot_id: freeLot, expected_remaining: "1", counted: "0" }],
+  });
+  await countCommand({ action: "submit", id: zero, version: 1 });
+  await user();
+  const before = (await snap()).ledger.journals.length;
+  await rejected(
+    () =>
+      countCommand({
+        action: "approve",
+        id: zero,
+        version: 2,
+        gain_costs: [],
+        confirmed: true,
+        reason: "Synthetic zero value difference review",
+      }),
+    /Zero-valued stock differences/,
+  );
+  expect((await snap()).ledger.journals).toHaveLength(before);
+});
 async function returned(
   command: Record<string, unknown>,
   key = randomUUID(),
@@ -339,7 +886,7 @@ it("returns unpaid bottles at original price/cost once, retaining immutable trac
         reference: "SYN-RETURN-BYPASS",
         reason: "Synthetic bypass attempt",
       }),
-    /sales return correction/,
+    /linked return or stock count correction/,
   );
   await db.exec("reset role");
   await rejected(
