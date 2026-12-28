@@ -29,13 +29,13 @@ Sales workers can manage quotations and convert them into invoice drafts without
 
 | Original area | Delivered foundation | Remaining before the complete original scope is finished |
 |---|---|---|
-| Dashboard | Actual financial metrics, dated charts, inventory attention, recent journals and product contribution | Flavour rollups, richer production performance/yield dashboard and quick transaction entry |
+| Dashboard | Actual financial metrics, dated charts, inventory attention, recent journals and product contribution | Flavour rollups, physical extraction yield/time measures and quick transaction entry; recipe variance/efficiency is delivered in [manufacturing reporting](17-manufacturing-cashflow.md) |
 | Accounting | Double entry, chart, ledger, journals, trial balance, money accounts, periods, reconciliation and manual opening tools | Accountant-approved opening balances and production calendar; reconciliation workflow acceptance with real statements |
 | Sales | Customers, products, quotations, development invoices, receipts, cancellation, stock-linked COGS, POS, two price lists, manual recurring drafts and unpaid commercial credits | Partial stock returns/refunds, scheduled recurrence automation and approved statutory invoicing; see [sales completion](16-sales-completion.md) |
 | Purchases | Suppliers, full purchase orders/receipts, bills, expenses, attachments and partial payments | Partial receiving and richer approval workflows beyond the basic original checklist |
 | Inventory | Raw/packaging/finished items, lots, expiry, FEFO, opening stock, spoilage and alerts | Multiple locations/transfers, unit conversions and richer stock-count adjustments |
-| Manufacturing | Recipes, orders/batches, actual consumption/output, spoilage, reviewed expense allocation and per-bottle costs | Explicit yield/performance measures, WIP, time-driven allocation and complete product net profitability |
-| Reports | Dated income/BS/ageing/valuation, gross product contribution, budgets, CSV and print PDF | Classified statutory cash-flow statement and full product net profitability |
+| Manufacturing | Recipes, orders/batches, actual consumption/output, spoilage, reviewed expense allocation and per-bottle costs | Physical extraction yield/time measures, WIP, time-driven allocation and complete product net profitability; historical recipe efficiency/variance is delivered |
+| Reports | Dated income/BS/ageing/valuation, gross product contribution, budgets, CSV and print PDF | Statutory cash-flow policies/disclosures/finalization and full product net profitability; reviewed classified management cash flow is delivered |
 | Payroll/admin | Database roles/audit, basic company details, encrypted company export | Employee records, payroll, payslips, verified configurable Ghana statutory deductions, validated bulk import and staff-management UI |
 | Production operations | RLS, exact accounting, rollback tests, private evidence, logical recovery tooling and CI deployment | Separate approved production setup, full hosted Auth/database/Storage restore drill, scheduled backups/retention, signed-in Storage transfer acceptance, multi-user/load/device acceptance and incident ownership |
 

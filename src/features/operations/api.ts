@@ -11,12 +11,22 @@ export function connectOperations(client: SupabaseClient, companyId: string) {
       if (error) throw new Error(error.message);
       return parseOperations(data);
     },
+    async reviewCashFlow(key: string, command: Record<string, unknown>) {
+      const { data, error } = await client.rpc("review_cash_flow", {
+        p_company: companyId,
+        p_key: key,
+        p_command: command,
+      });
+      if (error) throw new Error(error.message);
+      return data as string;
+    },
     async business(): Promise<BusinessState> {
       const { data, error } = await client.rpc("business_snapshot", {
         p_company: companyId,
       });
       if (error) throw new Error(error.message);
       return {
+        cashFlowReviews: data.cashFlowReviews ?? [],
         ledger: parseSnapshot(data.ledger),
         sales: parseSales(data.sales),
         operations: parseOperations(data.operations),

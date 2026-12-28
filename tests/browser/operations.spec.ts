@@ -4,6 +4,7 @@ import type { OperationsState } from "../../src/features/operations/model";
 const company = "22222222-0000-4000-8000-000000000001",
   user = "22222222-0000-4000-8000-000000000010";
 async function mock(page: Page, role = "administrator") {
+  const reviews: any[] = [];
   const state: OperationsState = {
     suppliers: [],
     items: [
@@ -151,16 +152,36 @@ async function mock(page: Page, role = "administrator") {
           paid: role === "production" ? null : "0",
           detail: {
             notes: c.notes,
-            inbound: [{ item_id: "finished", quantity: "4", cost: "4.0000" }],
+            recipe: state.recipes[0],
+            actual_inputs: c.inputs,
+            inbound: [
+              {
+                item_id: "finished",
+                quantity: "4",
+                ...(role === "production" ? {} : { cost: "4.0000" }),
+              },
+            ],
           },
           journal_id: "production-journal",
           reversal_id: null,
         });
       return route.fulfill({ json: c.id });
     }
+    if (path.endsWith("/review_cash_flow")) {
+      const c = route.request().postDataJSON().p_command;
+      reviews.push({
+        ...c,
+        cash_accounts: ["cash", "bank", "mobile"],
+        version: 1,
+        reviewed_at: "2026-12-28T00:00:00Z",
+        reviewed_by: user,
+      });
+      return route.fulfill({ json: c.journal_id });
+    }
     if (path.endsWith("/business_snapshot"))
       return route.fulfill({
         json: {
+          cashFlowReviews: reviews,
           ledger: {
             accounts: [
               {
@@ -200,7 +221,13 @@ async function mock(page: Page, role = "administrator") {
             products: [],
             invoices: [],
             receipts: [],
-            settings: null,
+            settings: {
+              cash: "cash",
+              bank: "bank",
+              mobile_money: "mobile",
+              receivable: "ar",
+              revenue: "revenue",
+            },
             accounts: [],
           },
           operations: state,
@@ -294,6 +321,22 @@ test("production staff record recipe-based actual consumption without finance ac
     { item_id: "pack", quantity: "4.0000" },
   ]);
   await expect(page.getByText("Restricted", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", {
+      name: "Manufacturing performance",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("row").filter({ hasText: "Synthetic cane · kg" }),
+  ).toContainText("100.00%");
+  const download = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Export manufacturing CSV", exact: true })
+    .click();
+  expect((await download).suggestedFilename()).toBe(
+    "caneflow-manufacturing-performance.csv",
+  );
 });
 test("live overview and report CSV derive from a connected snapshot", async ({
   page,
@@ -334,4 +377,47 @@ test("live overview and report CSV derive from a connected snapshot", async ({
     path: `docs/screenshots/${isMobile ? "mobile" : "desktop"}-reports.png`,
     fullPage: true,
   });
+});
+
+test("finance reviews and reconciles a classified cash flow without changing journals", async ({
+  page,
+}) => {
+  await mock(page);
+  await page.goto("/#/workspace?view=reports");
+  await page.getByLabel("Report from", { exact: true }).fill("2026-12-01");
+  await expect(
+    page.getByRole("heading", {
+      name: "Classified cash-flow report",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("1 cash journals need review.", { exact: false }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Review Synthetic opening", exact: true })
+    .click();
+  await page.getByLabel("financing receipts GHS", { exact: true }).fill("10");
+  await page
+    .getByLabel("Classification reason")
+    .fill("Synthetic reviewed capital contribution");
+  await page
+    .getByRole("button", { name: "Save cash-flow review", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "All cash journals reviewed or identified as internal transfers.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("cell")
+      .filter({ hasText: "Synthetic reviewed capital contribution" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
 });
