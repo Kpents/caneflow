@@ -28,6 +28,9 @@ export const recoveryTables = [
   "cash_flow_reviews",
   "staff_directory",
   "setup_imports",
+  "acceptance_runs",
+  "acceptance_results",
+  "acceptance_issues",
   "audit_events",
   "sales_requests",
   "operation_requests",
@@ -36,6 +39,7 @@ export const recoveryTables = [
   "sales_extra_requests",
   "cash_flow_requests",
   "setup_requests",
+  "acceptance_requests",
 ];
 export function verifyManifest(backup) {
   assert.equal(

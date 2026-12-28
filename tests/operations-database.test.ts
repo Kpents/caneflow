@@ -2207,3 +2207,555 @@ it("refuses imports that would exceed readable dataset capacity without leaving 
   expect(s.sales.products).toHaveLength(1000);
   expect(s.imports).toHaveLength(0);
 }, 30000);
+const acceptanceAccountant = id(14);
+async function acceptance(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.acceptance_command($1,$2,$3::jsonb) id",
+      [tenant, key, JSON.stringify(command)],
+    )
+  ).rows[0].id;
+}
+async function acceptanceSnapshot(run: string | null = null, tenant = c) {
+  return (
+    await db.query<{ s: any }>("select public.acceptance_snapshot($1,$2) s", [
+      tenant,
+      run,
+    ])
+  ).rows[0].s;
+}
+async function newAcceptance() {
+  const run = randomUUID();
+  await acceptance({
+    action: "create",
+    id: run,
+    title: "Synthetic staff pilot",
+    build: "synthetic-build-1",
+    test_from: "2026-12-24",
+  });
+  return run;
+}
+function observed(
+  run: string,
+  key: string,
+  source: string | null = null,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    action: "result",
+    id: randomUUID(),
+    run_id: run,
+    case_key: key,
+    outcome: "passed",
+    device_kind: "desktop",
+    device: "Synthetic desktop browser",
+    build: "synthetic-build-1",
+    notes:
+      "Observed the expected development behavior and verified linked source records.",
+    evidence_id: source,
+    ...extra,
+  };
+}
+async function acceptanceCycle() {
+  await db.exec(
+    `reset role;insert into auth.users values('${acceptanceAccountant}');insert into public.memberships values('${c}','${acceptanceAccountant}','accountant');`,
+  );
+  await user();
+  const run = await newAcceptance();
+  await cmd({
+    action: "opening",
+    id: randomUUID(),
+    date: "2026-12-24",
+    reference: "SYN-UAT-PACK",
+    lines: [
+      {
+        item_id: pack,
+        quantity: "20",
+        unit_cost: "0.5",
+        lot: "SYN-PACK-OPEN",
+        expiry: "",
+      },
+    ],
+  });
+  const purchase = await cmd({
+      action: "purchase",
+      id: randomUUID(),
+      date: "2026-12-24",
+      due_date: "2026-12-31",
+      reference: "SYN-UAT-RECEIVE",
+      supplier_id: supplier,
+      lines: [
+        {
+          item_id: raw,
+          quantity: "10",
+          unit_cost: "2",
+          lot: "SYN-UAT-RAW",
+          expiry: "2099-12-31",
+        },
+      ],
+    }),
+    productionId = await make({ expiry: "2099-12-31" });
+  await draft();
+  await post();
+  const receipt = randomUUID();
+  await sale({
+    action: "receipt",
+    id: receipt,
+    invoice_id: invoice,
+    date: "2026-12-24",
+    reference: "SYN-UAT-COLLECT",
+    amount: "60",
+    method: "bank",
+  });
+  const s = await snap(),
+    lot = s.operations.lots.find((l: any) => l.event_id === productionId).id,
+    receiptJournal = s.sales.receipts.find(
+      (r: any) => r.id === receipt,
+    ).journal_id;
+  const line = (
+      await db.query<{ id: string }>(
+        "select id from public.journal_lines where company_id=$1 and journal_id=$2 and account_id=$3",
+        [c, receiptJournal, accounts.bank],
+      )
+    ).rows[0].id,
+    statement = randomUUID();
+  await db.query("select public.launch_command($1,$2,$3::jsonb)", [
+    c,
+    randomUUID(),
+    JSON.stringify({
+      action: "reconciliation_save",
+      id: statement,
+      version: 0,
+      account_id: accounts.bank,
+      reference: "SYN-UAT-STMT",
+      starts_on: "2026-12-01",
+      ends_on: "2026-12-24",
+      opening: "0",
+      closing: "60",
+      rows: [
+        {
+          id: "syn-row",
+          date: "2026-12-24",
+          description: "Synthetic collected payment",
+          amount: "60",
+          line_id: line,
+        },
+      ],
+    }),
+  ]);
+  await db.query("select public.launch_command($1,$2,$3::jsonb)", [
+    c,
+    randomUUID(),
+    JSON.stringify({
+      action: "reconciliation_finalize",
+      id: statement,
+      version: 1,
+    }),
+  ]);
+  const original = await cashJournal([
+    { account_id: accounts.cash, debit: "5", credit: "0" },
+    { account_id: accounts.opening, debit: "0", credit: "5" },
+  ]);
+  const reversal = (
+    await db.query<{ id: string }>(
+      "select public.reverse_journal($1,$2,$3,$4,$5) id",
+      [
+        c,
+        original,
+        randomUUID(),
+        "2026-12-24",
+        "Synthetic separate correction",
+      ],
+    )
+  ).rows[0].id;
+  const sources: Record<string, string | null> = {
+      setup: null,
+      receive: purchase,
+      produce: productionId,
+      stock: lot,
+      sell: invoice,
+      collect: receipt,
+      reconcile: statement,
+      reports: null,
+      correct: reversal,
+      access_sales: null,
+      access_production: null,
+      access_inventory: null,
+    },
+    actors: Record<string, string> = {
+      administrator: admin,
+      accountant: acceptanceAccountant,
+      sales,
+      inventory,
+      production,
+    };
+  for (const spec of (await acceptanceSnapshot(run)).cases) {
+    await user(actors[spec.role]);
+    await acceptance(
+      observed(run, spec.key, sources[spec.key], {
+        device_kind: spec.role === "sales" ? "mobile" : "desktop",
+        device:
+          spec.role === "sales"
+            ? "Synthetic mobile browser"
+            : "Synthetic desktop browser",
+      }),
+    );
+  }
+  await user();
+  return { run, sources, actors };
+}
+it("starts an acceptance run without financial posting and records the actual tester role", async () => {
+  const run = await newAcceptance();
+  await user(production);
+  await acceptance(observed(run, "produce", null, { outcome: "blocked" }));
+  const s = await acceptanceSnapshot(run);
+  expect(s.results).toHaveLength(1);
+  expect(s.results[0]).toMatchObject({
+    tester_id: production,
+    tester_role: "production",
+    outcome: "blocked",
+    attempt: 1,
+  });
+  expect(Object.keys(s.sources)).not.toContain("receive");
+  expect(JSON.stringify(s)).not.toContain("receivables_difference");
+  await rejected(
+    () => acceptance(observed(run, "receive")),
+    /Required staff role/,
+  );
+  await rejected(
+    () => acceptance(observed(run, "produce", null, { tester_id: admin })),
+    /Unexpected/,
+  );
+  await rejected(() => acceptance(observed(run, "produce")), /valid source/);
+  await user();
+  expect((await snap()).ledger.journals).toHaveLength(0);
+});
+it("keeps administrator rehearsals separate, appends retries once and closes rejected histories immutably", async () => {
+  const run = await newAcceptance(),
+    command = observed(run, "access_sales"),
+    key = randomUUID();
+  await acceptance(command, key);
+  await acceptance(command, key);
+  expect((await acceptanceSnapshot(run)).results).toHaveLength(1);
+  expect((await acceptanceSnapshot(run)).gate.blockers.join(" ")).toMatch(
+    /proxy is rehearsal/,
+  );
+  await rejected(
+    () =>
+      acceptance(
+        {
+          ...command,
+          notes: "Changed reported observation with the same retry key",
+        },
+        key,
+      ),
+    /retry key/,
+  );
+  await acceptance(observed(run, "access_sales", null, { outcome: "failed" }));
+  expect((await acceptanceSnapshot(run)).results).toHaveLength(2);
+  await rejected(
+    () =>
+      acceptance({
+        action: "close",
+        id: run,
+        run_id: run,
+        version: 1,
+        decision: "accepted",
+        notes: "Synthetic review of the complete staff test cycle.",
+      }),
+    /incomplete/,
+  );
+  await acceptance({
+    action: "close",
+    id: run,
+    run_id: run,
+    version: 1,
+    decision: "rejected",
+    notes: "Synthetic reviewer rejected an incomplete staff test cycle.",
+  });
+  await rejected(() => acceptance(observed(run, "access_sales")), /closed/);
+  await acceptance(command, key);
+  await db.exec("reset role");
+  await rejected(
+    () =>
+      db.query(
+        "update public.acceptance_results set outcome=$1 where company_id=$2",
+        ["passed", c],
+      ),
+    /immutable/,
+  );
+  await user();
+});
+it("accepts a complete traced cycle only after current staff roles, devices and issue retests pass", async () => {
+  const { run } = await acceptanceCycle();
+  expect((await acceptanceSnapshot(run)).gate).toMatchObject({
+    ready: true,
+    covered: 12,
+    total: 12,
+  });
+  const issue = randomUUID();
+  await acceptance({
+    action: "issue_open",
+    id: issue,
+    run_id: run,
+    case_key: "access_sales",
+    title: "Synthetic permission display issue",
+    detail: "Synthetic reproduction of the visible permission issue.",
+    severity: "major",
+  });
+  expect((await acceptanceSnapshot(run)).gate.ready).toBe(false);
+  await user(acceptanceAccountant);
+  await acceptance({
+    action: "issue_update",
+    id: issue,
+    run_id: run,
+    version: 1,
+    status: "resolved",
+    resolution:
+      "Synthetic verified correction is ready for the sales worker retest.",
+  });
+  await user();
+  expect((await acceptanceSnapshot(run)).gate.blockers.join(" ")).toMatch(
+    /fresh retest/,
+  );
+  await user(sales);
+  await acceptance(
+    observed(run, "access_sales", null, {
+      device_kind: "mobile",
+      device: "Synthetic mobile browser",
+    }),
+  );
+  const limited = await acceptanceSnapshot(run);
+  expect(
+    limited.results.every((r: any) =>
+      ["sell", "collect", "access_sales"].includes(r.case_key),
+    ),
+  ).toBe(true);
+  expect(JSON.stringify(limited)).not.toContain("receivables_difference");
+  await user();
+  expect((await acceptanceSnapshot(run)).gate.ready).toBe(true);
+  await acceptance({
+    action: "close",
+    id: run,
+    run_id: run,
+    version: 1,
+    decision: "accepted",
+    notes:
+      "Synthetic administrator reviewed staff evidence and accepted the internal pilot.",
+  });
+  const closed = await acceptanceSnapshot(run);
+  expect(closed.run.state).toBe("accepted");
+  expect(closed.run.signoff_checks.controls).toMatchObject({
+    valid: true,
+    receivables_difference: "0.0000",
+    payables_difference: "0.0000",
+    stock_difference: "0.0000",
+  });
+  await rejected(
+    () =>
+      acceptance({
+        action: "issue_update",
+        id: issue,
+        run_id: run,
+        version: 2,
+        status: "open",
+        resolution: "Synthetic reopen after closure is not allowed.",
+      }),
+    /closed/,
+  );
+});
+it("blocks stale roles, builds, unrelated payment links and unresolved minor issues without acknowledgement", async () => {
+  const { run, sources } = await acceptanceCycle();
+  await rejected(
+    () =>
+      acceptance(
+        observed(run, "access_sales", null, { build: "different-build" }),
+      ),
+    /build changed/,
+  );
+  await user(sales);
+  await rejected(
+    () => acceptance(observed(run, "collect", randomUUID())),
+    /company receipt/,
+  );
+  await user();
+  await db.exec(
+    `reset role;update public.memberships set role='inventory' where company_id='${c}' and user_id='${sales}';`,
+  );
+  await user();
+  expect((await acceptanceSnapshot(run)).gate.ready).toBe(false);
+  await db.exec(
+    `reset role;update public.memberships set role='sales' where company_id='${c}' and user_id='${sales}';`,
+  );
+  await user();
+  const minor = randomUUID();
+  await acceptance({
+    action: "issue_open",
+    id: minor,
+    run_id: run,
+    case_key: "stock",
+    title: "Synthetic minor label issue",
+    detail: "Synthetic display label requires a later cosmetic correction.",
+    severity: "minor",
+  });
+  await rejected(
+    () =>
+      acceptance({
+        action: "close",
+        id: run,
+        run_id: run,
+        version: 1,
+        decision: "accepted",
+        notes: "Synthetic reviewer accepts the internal staff pilot results.",
+      }),
+    /acknowledge/,
+  );
+  const otherInvoice = randomUUID();
+  await sale({
+    action: "draft",
+    id: otherInvoice,
+    version: 0,
+    customer_id: customer,
+    date: "2026-12-24",
+    due_date: "2026-12-31",
+    lines: [{ product_id: product, quantity: "1" }],
+  });
+  await sale({ action: "post", id: otherInvoice, version: 1 });
+  const receipt = randomUUID();
+  await sale({
+    action: "receipt",
+    id: receipt,
+    invoice_id: otherInvoice,
+    date: "2026-12-24",
+    reference: "SYN-UNRELATED-RECEIPT",
+    amount: "20",
+    method: "cash",
+  });
+  await user(sales);
+  await acceptance(
+    observed(run, "collect", receipt, {
+      device_kind: "mobile",
+      device: "Synthetic mobile browser",
+    }),
+  );
+  await user();
+  expect((await acceptanceSnapshot(run)).gate.blockers.join(" ")).toMatch(
+    /receipt must belong/,
+  );
+  expect(sources.collect).not.toBe(receipt);
+});
+it("requires actual mobile coverage, rechecks corrected sources and allows acknowledged minor issues", async () => {
+  const { run, sources } = await acceptanceCycle();
+  await user(sales);
+  for (const key of ["sell", "collect", "access_sales"]) {
+    await acceptance(observed(run, key, sources[key] ?? null));
+  }
+  await user();
+  expect((await acceptanceSnapshot(run)).gate.blockers.join(" ")).toMatch(
+    /desktop and one mobile/,
+  );
+  await user(sales);
+  await acceptance(
+    observed(run, "access_sales", null, {
+      device_kind: "mobile",
+      device: "Synthetic phone browser",
+    }),
+  );
+  await user();
+  expect((await acceptanceSnapshot(run)).gate.ready).toBe(true);
+  await acceptance({
+    action: "issue_open",
+    id: randomUUID(),
+    run_id: run,
+    case_key: "stock",
+    title: "Synthetic cosmetic issue",
+    detail: "Synthetic cosmetic label with no integrity impact.",
+    severity: "minor",
+  });
+  await acceptance({
+    action: "close",
+    id: run,
+    run_id: run,
+    version: 1,
+    decision: "accepted",
+    notes: "Synthetic reviewer checked all required role results.",
+    minor_note: "Synthetic cosmetic issue acknowledged for later correction.",
+  });
+  const historical = (await acceptanceSnapshot(run)).run.signoff_checks;
+  await sale({
+    action: "reverse_receipt",
+    id: sources.collect,
+    date: "2026-12-24",
+    reason: "Synthetic correction after historical acceptance.",
+  });
+  const after = await acceptanceSnapshot(run);
+  expect(after.gate.ready).toBe(false);
+  expect(after.run.state).toBe("accepted");
+  expect(after.run.signoff_checks).toEqual(historical);
+});
+it("denies foreign and anonymous acceptance access and restores the immutable acceptance evidence", async () => {
+  const { run } = await acceptanceCycle();
+  await rejected(() => acceptanceSnapshot(run, other), /Not authorized/);
+  await rejected(
+    () => acceptanceSnapshot(randomUUID()),
+    /Company acceptance run/,
+  );
+  await user(sales);
+  await rejected(
+    () =>
+      acceptance({
+        action: "create",
+        id: randomUUID(),
+        title: "Bad role",
+        build: "synthetic",
+        test_from: "2026-12-24",
+      }),
+    /Administrator/,
+  );
+  await rejected(
+    () => db.query("select cane_private.acceptance_gate($1,$2)", [c, run]),
+    /permission denied/,
+  );
+  await user();
+  await db.exec("set local role anon");
+  await rejected(() => acceptanceSnapshot(run), /permission denied/);
+  await db.exec("set local role authenticated");
+  await rejected(
+    () => db.query("select * from public.acceptance_results"),
+    /permission denied/,
+  );
+  await acceptance({
+    action: "close",
+    id: run,
+    run_id: run,
+    version: 1,
+    decision: "accepted",
+    notes: "Synthetic administrator accepts the recorded complete staff pilot.",
+  });
+  const exported = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  exported.files = [];
+  const { recoveryTarget } = await import("./recovery-fixture"),
+    { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([
+    admin,
+    production,
+    inventory,
+    sales,
+    acceptanceAccountant,
+  ]);
+  try {
+    const restored = await restoreCompany(target, exported);
+    expect(restored.counts.acceptance_runs).toBe(1);
+    expect(restored.counts.acceptance_results).toBe(12);
+    expect(restored.counts.acceptance_requests).toBe(14);
+    expect(restored.inventoryReconciled).toBe(true);
+  } finally {
+    await target.close();
+  }
+}, 30000);
