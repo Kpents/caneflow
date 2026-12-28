@@ -31,7 +31,7 @@ Sales workers can manage quotations and convert them into invoice drafts without
 |---|---|---|
 | Dashboard | Actual financial metrics, dated charts, inventory attention, recent journals and product contribution | Flavour rollups, richer production performance/yield dashboard and quick transaction entry |
 | Accounting | Double entry, chart, ledger, journals, trial balance, money accounts, periods, reconciliation and manual opening tools | Accountant-approved opening balances and production calendar; reconciliation workflow acceptance with real statements |
-| Sales | Customers, products, quotations, development invoices, receipts, cancellation and stock-linked COGS | Credit notes/partial returns, POS, recurring invoices, wholesale/retail price lists and approved statutory invoicing |
+| Sales | Customers, products, quotations, development invoices, receipts, cancellation, stock-linked COGS, POS, two price lists, manual recurring drafts and unpaid commercial credits | Partial stock returns/refunds, scheduled recurrence automation and approved statutory invoicing; see [sales completion](16-sales-completion.md) |
 | Purchases | Suppliers, full purchase orders/receipts, bills, expenses, attachments and partial payments | Partial receiving and richer approval workflows beyond the basic original checklist |
 | Inventory | Raw/packaging/finished items, lots, expiry, FEFO, opening stock, spoilage and alerts | Multiple locations/transfers, unit conversions and richer stock-count adjustments |
 | Manufacturing | Recipes, orders/batches, actual consumption/output, spoilage, reviewed expense allocation and per-bottle costs | Explicit yield/performance measures, WIP, time-driven allocation and complete product net profitability |

@@ -7,7 +7,7 @@ import type { CompanyAccess } from "../accounting/api";
 import { decimal, exactMoney, units } from "../accounting/ledger";
 import type { SalesConnection } from "./api";
 import type { SalesState, Customer, Product, Invoice } from "./model";
-import { lineTotal } from "./model";
+import { lineTotal, outstanding } from "./model";
 import {
   menuFlavours,
   menuPrices,
@@ -241,7 +241,7 @@ export default function Sales({
                   decimal(
                     data.invoices
                       .filter((i) => i.state === "posted")
-                      .reduce((s, i) => s + units(i.total) - units(i.paid), 0n),
+                      .reduce((s, i) => s + outstanding(i), 0n),
                   ),
                 )}
               </b>
@@ -455,8 +455,8 @@ export default function Sales({
                             <td>
                               <span className="badge">
                                 {i.state === "posted"
-                                  ? units(i.paid) === units(i.total)
-                                    ? "Paid"
+                                  ? outstanding(i) === 0n
+                                    ? "Settled"
                                     : units(i.paid) > 0n
                                       ? "Part paid"
                                       : "Outstanding"
@@ -468,9 +468,7 @@ export default function Sales({
                               <br />
                               <small>
                                 {i.state === "posted"
-                                  ? money(
-                                      decimal(units(i.total) - units(i.paid)),
-                                    )
+                                  ? money(decimal(outstanding(i)))
                                   : "—"}
                               </small>
                             </td>
@@ -547,9 +545,7 @@ export default function Sales({
                     {finance && invoice.state === "posted" && (
                       <>
                         <Button
-                          disabled={
-                            busy || units(invoice.paid) === units(invoice.total)
-                          }
+                          disabled={busy || outstanding(invoice) === 0n}
                           onClick={() =>
                             setAction({
                               kind: "receipt",
@@ -562,7 +558,11 @@ export default function Sales({
                         </Button>
                         <Button
                           variant="outline"
-                          disabled={busy || units(invoice.paid) > 0n}
+                          disabled={
+                            busy ||
+                            units(invoice.paid) > 0n ||
+                            units(invoice.credited ?? "0") > 0n
+                          }
                           onClick={() =>
                             setAction({ kind: "cancel", id: invoice.id })
                           }
@@ -600,7 +600,9 @@ export default function Sales({
                       <div>
                         <p>Invoice date: {invoice.invoice_date}</p>
                         <p>Due date: {invoice.due_date}</p>
-                        <p>Currency: GHS</p>
+                        <p>
+                          Currency: GHS · {invoice.pricing ?? "retail"} pricing
+                        </p>
                       </div>
                     </div>
                     <div className="table-scroll">
@@ -637,14 +639,14 @@ export default function Sales({
                         Receipts <b>{money(invoice.paid)}</b>
                       </p>
                       <p>
+                        Credit allowances{" "}
+                        <b>{money(invoice.credited ?? "0")}</b>
+                      </p>
+                      <p>
                         Outstanding{" "}
                         <b>
                           {invoice.state === "posted"
-                            ? money(
-                                decimal(
-                                  units(invoice.total) - units(invoice.paid),
-                                ),
-                              )
+                            ? money(decimal(outstanding(invoice)))
                             : "—"}
                         </b>
                       </p>
@@ -783,7 +785,16 @@ export default function Sales({
                             <small>{p.sku}</small>
                           </td>
                           <td>{sizeLabel(p.size_ml)}</td>
-                          <td>{money(p.price)}</td>
+                          <td>
+                            {money(p.price)}
+                            <br />
+                            <small>
+                              Wholesale:{" "}
+                              {p.wholesale_price
+                                ? money(p.wholesale_price)
+                                : "Not configured"}
+                            </small>
+                          </td>
                           <td>
                             {p.active
                               ? "Reviewed / active"
@@ -888,6 +899,9 @@ function SalesForm({
 }) {
   const existing = form.record;
   const draft = existing as Invoice | undefined;
+  const [pricing, setPricing] = useState<"retail" | "wholesale">(
+    draft?.pricing ?? "retail",
+  );
   const [lines, setLines] = useState(() =>
     form.kind === "draft" && draft
       ? draft.lines.map((l) => ({
@@ -905,7 +919,11 @@ function SalesForm({
             s +
             units(
               lineTotal(
-                data.products.find((p) => p.id === l.product_id)?.price ?? "0",
+                (pricing === "wholesale"
+                  ? data.products.find((p) => p.id === l.product_id)
+                      ?.wholesale_price
+                  : data.products.find((p) => p.id === l.product_id)?.price) ??
+                  "0",
                 l.quantity,
               ),
             ),
@@ -928,6 +946,7 @@ function SalesForm({
       onSave({
         ...common,
         customer_id: f.get("customer_id"),
+        pricing,
         date: f.get("date"),
         due_date: f.get("due_date"),
         notes: f.get("notes"),
@@ -949,6 +968,7 @@ function SalesForm({
         sku: f.get("sku"),
         size_ml: Number(f.get("size_ml")),
         price: f.get("price"),
+        wholesale_price: String(f.get("wholesale_price") ?? "").trim() || null,
         active: f.get("active") === "on",
       });
   }
@@ -979,6 +999,19 @@ function SalesForm({
                       {c.name}
                     </option>
                   ))}
+              </select>
+            </label>
+            <label>
+              Price list
+              <select
+                aria-label="Invoice price list"
+                value={pricing}
+                onChange={(e) =>
+                  setPricing(e.target.value as "retail" | "wholesale")
+                }
+              >
+                <option value="retail">Retail</option>
+                <option value="wholesale">Wholesale</option>
               </select>
             </label>
             <label>
@@ -1022,7 +1055,12 @@ function SalesForm({
                         .filter((p) => p.active)
                         .map((p) => (
                           <option value={p.id} key={p.id}>
-                            {p.name} · {sizeLabel(p.size_ml)} · {money(p.price)}
+                            {p.name} · {sizeLabel(p.size_ml)} ·{" "}
+                            {pricing === "wholesale"
+                              ? p.wholesale_price
+                                ? money(p.wholesale_price)
+                                : "Wholesale unset"
+                              : money(p.price)}
                           </option>
                         ))}
                     </select>
@@ -1151,6 +1189,15 @@ function SalesForm({
                     pattern="(0|[1-9][0-9]{0,15})(\.[0-9]{1,4})?"
                     required
                     defaultValue={product?.price}
+                  />
+                </label>
+                <label>
+                  Wholesale price (GHS, optional)
+                  <input
+                    name="wholesale_price"
+                    inputMode="decimal"
+                    pattern="(0|[1-9][0-9]{0,15})(\.[0-9]{1,4})?"
+                    defaultValue={product?.wholesale_price ?? ""}
                   />
                 </label>
                 {product?.source && (

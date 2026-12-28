@@ -170,7 +170,10 @@ export function summarize(b: BusinessState) {
   const profit = revenue - expenses;
   const ar = b.sales.invoices
     .filter((i) => i.state === "posted")
-    .reduce((s, i) => s + units(i.total) - units(i.paid), 0n);
+    .reduce(
+      (s, i) => s + units(i.total) - units(i.paid) - units(i.credited ?? "0"),
+      0n,
+    );
   const bills = b.operations.events.filter(
     (e) => ["purchase", "expense"].includes(e.kind) && !e.reversal_id,
   );

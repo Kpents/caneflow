@@ -35,6 +35,16 @@ export function reportAt(b: BusinessState, from: string, to: string) {
     .map((i) => ({
       ...i,
       state: "posted" as const,
+      credited: decimal(
+        (b.sales.credits ?? [])
+          .filter(
+            (c) =>
+              c.invoice_id === i.id &&
+              c.date <= to &&
+              (!c.reversal_id || reversalDate(c.reversal_id)! > to),
+          )
+          .reduce((n, c) => n + units(c.amount), 0n),
+      ),
       paid: decimal(
         b.sales.receipts
           .filter(

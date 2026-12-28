@@ -19,6 +19,7 @@ export interface PlanningLine {
 export interface PlanningDocument {
   id: string;
   kind: DocumentKind;
+  pricing?: "retail" | "wholesale";
   reference: string;
   date: string;
   valid_until: string;

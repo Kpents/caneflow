@@ -80,7 +80,7 @@ export default function Business({
       ...snapshot.sales.invoices.map((i) => [
         "Receivables",
         i.number ?? i.id,
-        decimal(units(i.total) - units(i.paid)),
+        decimal(units(i.total) - units(i.paid) - units(i.credited ?? "0")),
         i.due_date,
       ]),
       ...s.bills.map((e) => [
@@ -442,7 +442,8 @@ export default function Business({
                       .filter(
                         (i) =>
                           i.state === "posted" &&
-                          units(i.total) > units(i.paid),
+                          units(i.total) >
+                            units(i.paid) + units(i.credited ?? "0"),
                       )
                       .map((i) => (
                         <tr key={i.id}>
@@ -453,7 +454,13 @@ export default function Business({
                           </td>
                           <td>{i.due_date}</td>
                           <td>{aging(i.due_date)}</td>
-                          <td>{money(units(i.total) - units(i.paid))}</td>
+                          <td>
+                            {money(
+                              units(i.total) -
+                                units(i.paid) -
+                                units(i.credited ?? "0"),
+                            )}
+                          </td>
                         </tr>
                       ))}
                   </tbody>
