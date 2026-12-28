@@ -36,7 +36,7 @@ Sales workers can manage quotations and convert them into invoice drafts without
 | Inventory | Raw/packaging/finished items, lots, expiry, FEFO, opening stock, spoilage and alerts | Multiple locations/transfers, unit conversions and richer stock-count adjustments |
 | Manufacturing | Recipes, orders/batches, actual consumption/output, spoilage, reviewed expense allocation and per-bottle costs | Physical extraction yield/time measures, WIP, time-driven allocation and complete product net profitability; historical recipe efficiency/variance is delivered |
 | Reports | Dated income/BS/ageing/valuation, gross product contribution, budgets, CSV and print PDF | Statutory cash-flow policies/disclosures/finalization and full product net profitability; reviewed classified management cash flow is delivered |
-| Payroll/admin | Database roles/audit, basic company details, encrypted company export | Employee records, payroll, payslips, verified configurable Ghana statutory deductions, validated bulk import and staff-management UI |
+| Payroll/admin | Database roles/audit, basic company details, encrypted company export | Payroll, payslips, verified configurable Ghana statutory deductions, richer employee administration and sign-in/role management; basic administrator-only staff directory and validated master-data CSV import are delivered in [staff setup](18-staff-setup-import.md) |
 | Production operations | RLS, exact accounting, rollback tests, private evidence, logical recovery tooling and CI deployment | Separate approved production setup, full hosted Auth/database/Storage restore drill, scheduled backups/retention, signed-in Storage transfer acceptance, multi-user/load/device acceptance and incident ownership |
 
 ## Hard launch gates

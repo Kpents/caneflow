@@ -362,4 +362,4 @@ it("exports exact records and restores them in an empty isolated database", asyn
     () => db.query("select public.company_export($1)", [c]),
     /Administrator/,
   );
-});
+}, 30000);

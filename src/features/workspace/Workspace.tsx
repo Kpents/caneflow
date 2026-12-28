@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  lazy,
+  Suspense,
+  type FormEvent,
+} from "react";
 import { NavLink, useSearchParams } from "react-router-dom";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -11,6 +18,8 @@ import {
 import { supabase } from "../../lib/supabase";
 import { Logo } from "../../components/Logo";
 import { Button } from "../../components/ui/button";
+const StaffSetup = lazy(() => import("../setup/StaffSetup"));
+import { connectSetup } from "../setup/api";
 import Planning from "../launch/Planning";
 import { connectPlanning, type DocumentKind } from "../launch/planning-api";
 import Recovery from "../launch/Recovery";
@@ -256,6 +265,10 @@ function CompanyWorkspace({ session }: { session: Session }) {
     () => (company ? connectEvidence(supabase!, company.id) : undefined),
     [company],
   );
+  const setupConnection = useMemo(
+    () => (company ? connectSetup(supabase!, company.id) : undefined),
+    [company],
+  );
   const launchConnection = useMemo(
     () => (company ? connectLaunch(supabase!, company.id) : undefined),
     [company],
@@ -274,6 +287,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
         "inventory",
         "production",
         "reports",
+        "data_setup",
         "quotation",
         "purchase_order",
         "production_order",
@@ -291,6 +305,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
           ? ["inventory"]
           : [];
   const advancedViews = [
+    "data_setup",
     "recurring",
     "credits",
     "quotation",
@@ -305,6 +320,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
   ];
   const viewLabels: Record<string, string> = {
     overview: "Live overview",
+    data_setup: "Data setup & import",
     pos: "POS checkout",
     recurring: "Recurring invoice drafts",
     credits: "Credit allowances",
@@ -418,10 +434,18 @@ function CompanyWorkspace({ session }: { session: Session }) {
               </select>
             </label>
           )}
-          {company &&
-          salesConnection &&
-          ["pos", "recurring", "credits"].includes(view) &&
-          ["administrator", "accountant", "sales"].includes(company.role) ? (
+          {company && setupConnection && view === "data_setup" && finance ? (
+            <Suspense fallback={<p role="status">Loading setup tools…</p>}>
+              <StaffSetup
+                key={company.id + company.role}
+                connection={setupConnection}
+                company={company}
+              />
+            </Suspense>
+          ) : company &&
+            salesConnection &&
+            ["pos", "recurring", "credits"].includes(view) &&
+            ["administrator", "accountant", "sales"].includes(company.role) ? (
             <SalesTools
               key={company.id + company.role + view}
               connection={salesConnection}

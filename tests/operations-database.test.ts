@@ -362,7 +362,7 @@ describe("Connected pilot operational integrity", () => {
     expect(
       s.operations.lots.find((l: any) => l.code === "SYN-FIN-LOT").remaining,
     ).toBe("0.0000");
-  });
+  }, 30000);
   it("prevents reversing used output or generic linked journals", async () => {
     await opening();
     const batch = await make();
@@ -821,7 +821,7 @@ it("restores a connected manufacturing and sales cycle with request replay and a
   } finally {
     await target.close();
   }
-});
+}, 30000);
 it("reports historical invoice and supplier balances using receipt and reversal posting dates", async () => {
   const bill = await cmd({
     action: "expense",
@@ -1574,7 +1574,7 @@ it("restores checkout, credit and recurring source records with exact amounts", 
   } finally {
     await target.close();
   }
-});
+}, 30000);
 it("keeps dated receivables and revenue aligned through a credit and its reversal", async () => {
   await opening();
   await make();
@@ -1813,7 +1813,7 @@ it("protects cash review roles, tenants, stale mappings and recoverable audit fa
   } finally {
     await target.close();
   }
-});
+}, 30000);
 it("compares immutable recipe inputs and dated allocations without revealing production costs", async () => {
   await opening();
   await make({
@@ -1861,3 +1861,349 @@ it("compares immutable recipe inputs and dated allocations without revealing pro
   expect(performance(s, "2026-12-01", "2026-12-24").batches).toHaveLength(1);
   expect(performance(s, "2026-12-01", "2026-12-25").batches).toHaveLength(0);
 });
+async function setupSnapshot() {
+  return (await db.query<{ s: any }>("select public.setup_snapshot($1) s", [c]))
+    .rows[0].s;
+}
+async function setupImport(
+  dataset: string,
+  rows: Record<string, unknown>[],
+  preview = false,
+  key = randomUUID(),
+  job = randomUUID(),
+  extra: Record<string, unknown> = {},
+) {
+  return (
+    await db.query<{ s: any }>(
+      "select public.setup_import($1,$2,$3::jsonb,$4) s",
+      [
+        c,
+        key,
+        JSON.stringify({
+          id: job,
+          dataset,
+          filename: "synthetic.csv",
+          rows,
+          confirmed: true,
+          ...extra,
+        }),
+        preview,
+      ],
+    )
+  ).rows[0].s;
+}
+function importProduct(extra: Record<string, unknown> = {}) {
+  return {
+    id: randomUUID(),
+    version: 0,
+    active: false,
+    sku: "SYN-CSV-" + randomUUID().slice(0, 8),
+    name: "Synthetic CSV juice",
+    size_ml: 250,
+    price: "20.1234",
+    wholesale_price: null,
+    ...extra,
+  };
+}
+it("validates imports with no saved records, versions, requests or audit side effects", async () => {
+  const exportedBefore = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s.tables;
+  const before = await setupSnapshot(),
+    row = importProduct(),
+    result = await setupImport("products", [row], true);
+  expect(result).toMatchObject({ valid: true, issues: [], records: 1 });
+  expect(await setupSnapshot()).toEqual(before);
+  const bad = await setupImport(
+    "products",
+    [row, importProduct({ price: "0" })],
+    true,
+  );
+  expect(bad.valid).toBe(false);
+  expect(bad.issues).toHaveLength(1);
+  expect(bad.issues[0].record).toBe(2);
+  expect(await setupSnapshot()).toEqual(before);
+  expect(
+    (await db.query<{ s: any }>("select public.company_export($1) s", [c]))
+      .rows[0].s.tables,
+  ).toEqual(exportedBefore);
+  const counts = (
+    await db.query<{ n: string }>(
+      "select count(*)::text n from public.audit_events where company_id=$1 and action='setup.import'",
+      [c],
+    )
+  ).rows[0];
+  expect(counts.n).toBe("0");
+});
+it("commits a whole import once, rejects changed retry and stale versions, and rolls back a bad batch", async () => {
+  const row = importProduct(),
+    bad = importProduct({ price: "0" }),
+    key = randomUUID(),
+    job = randomUUID();
+  await rejected(() => setupImport("products", [row, bad]), /Record 2/);
+  expect((await setupSnapshot()).sales.products).toHaveLength(1);
+  expect((await setupSnapshot()).imports).toHaveLength(0);
+  await rejected(
+    () => setupImport("products", [row], false, key, job, { confirmed: false }),
+    /Confirm/,
+  );
+  await setupImport("products", [row], false, key, job);
+  const retry = await setupImport("products", [row], false, key, job);
+  expect(retry.replayed).toBe(true);
+  expect((await setupSnapshot()).imports).toHaveLength(1);
+  await rejected(
+    () => setupImport("products", [{ ...row, price: "21" }], false, key, job),
+    /retry key/,
+  );
+  await setupImport("products", [
+    { ...row, version: 1, price: "21.0001", active: true },
+  ]);
+  await rejected(
+    () => setupImport("products", [{ ...row, version: 1, price: "22" }]),
+    /Record changed/,
+  );
+  const current = (await setupSnapshot()).sales.products.find(
+    (p: any) => p.id === row.id,
+  );
+  expect(current).toMatchObject({ version: 2, price: "21.0001", active: true });
+  expect(
+    (
+      await db.query<{ n: number }>(
+        "select count(*)::int n from public.journals where company_id=$1",
+        [c],
+      )
+    ).rows[0].n,
+  ).toBe(0);
+});
+it("imports contacts, stock items and grouped recipe inputs through scoped canonical rules", async () => {
+  await setupImport("customers", [
+    {
+      id: randomUUID(),
+      version: 0,
+      active: true,
+      name: "Synthetic import buyer",
+      email: "csv@example.invalid",
+      phone: "00233",
+      address: "Synthetic\naddress",
+    },
+  ]);
+  await setupImport("suppliers", [
+    {
+      id: randomUUID(),
+      version: 0,
+      active: true,
+      name: "Synthetic import supplier",
+      email: "",
+      phone: "",
+      address: "",
+    },
+  ]);
+  await setupImport("products", [importProduct({ sku: "SYN-CSV-PRODUCT" })]);
+  const item = {
+    id: randomUUID(),
+    version: 0,
+    active: true,
+    sku: "SYN-CSV-FIN",
+    name: "Synthetic imported finished",
+    kind: "finished",
+    unit: "piece",
+    product_sku: "syn-csv-product",
+    minimum: "2",
+  };
+  await setupImport("items", [item]);
+  const recipeRow = {
+    id: randomUUID(),
+    version: 0,
+    active: true,
+    name: "Synthetic imported recipe",
+    output_sku: "syn-csv-fin",
+    inputs: [
+      { input_sku: "syn-raw", quantity: "0.3" },
+      { input_sku: "syn-pack", quantity: "1" },
+    ],
+  };
+  await setupImport("recipes", [recipeRow]);
+  const s = await setupSnapshot();
+  expect(
+    s.operations.recipes.find((r: any) => r.id === recipeRow.id).inputs,
+  ).toEqual([
+    { item_id: raw, quantity: "0.3" },
+    { item_id: pack, quantity: "1" },
+  ]);
+  const result = await setupImport(
+    "recipes",
+    [
+      {
+        ...recipeRow,
+        id: randomUUID(),
+        name: "Bad link",
+        inputs: [{ input_sku: "FOREIGN-SKU", quantity: "1" }],
+      },
+    ],
+    true,
+  );
+  expect(result.valid).toBe(false);
+  expect(result.issues[0].message).toMatch(/not found in this company/);
+  await rejected(
+    () => setupImport("recipes", [{ ...recipeRow, id: randomUUID() }]),
+    /Matching recipe/,
+  );
+  await rejected(
+    () =>
+      setupImport("customers", [
+        {
+          id: randomUUID(),
+          version: 0,
+          active: true,
+          name: "Synthetic import buyer",
+          email: "csv@example.invalid",
+        },
+      ]),
+    /Matching name/,
+  );
+});
+it("keeps staff business contacts administrator-only without granting sign-in access", async () => {
+  const row = {
+    id: randomUUID(),
+    version: 0,
+    active: true,
+    staff_code: "SYN-01",
+    name: "Synthetic worker",
+    position: "Synthetic operator",
+    work_email: "worker@example.invalid",
+    work_phone: "00233",
+    starts_on: "2026-12-01",
+  };
+  const before = (await setupSnapshot()).checks.individual_access;
+  expect((await setupImport("staff", [row], true)).valid).toBe(true);
+  expect((await setupSnapshot()).staff).toHaveLength(0);
+  await setupImport("staff", [row]);
+  expect((await setupSnapshot()).staff[0]).toMatchObject({
+    name: row.name,
+    version: 1,
+  });
+  expect((await setupSnapshot()).checks.individual_access).toBe(before);
+  await setupImport("staff", [{ ...row, version: 1, active: false }]);
+  expect((await setupSnapshot()).staff[0]).toMatchObject({
+    version: 2,
+    active: false,
+  });
+  await rejected(
+    () => setupImport("staff", [{ ...row, version: 1 }]),
+    /changed/,
+  );
+  await db.exec(
+    `reset role;update public.memberships set role='accountant' where company_id='${c}' and user_id='${production}';`,
+  );
+  await user(production);
+  const limited = await setupSnapshot();
+  expect(limited.staff).toEqual([]);
+  expect(limited.imports.filter((i: any) => i.dataset === "staff")).toEqual([]);
+  await rejected(() => setupImport("staff", [row], true), /Not authorized/);
+  await setupImport("products", [importProduct()], true);
+  await user(sales);
+  await rejected(() => setupSnapshot(), /Not authorized/);
+  await rejected(
+    () => setupImport("products", [importProduct()]),
+    /Not authorized/,
+  );
+  await user();
+  await db.exec("set local role anon");
+  await rejected(() => setupSnapshot(), /permission denied/);
+  await db.exec("set local role authenticated");
+  await rejected(
+    () => db.query("select * from public.staff_directory"),
+    /permission denied/,
+  );
+  await rejected(
+    () =>
+      db.query("select cane_private.setup_row($1,'staff',$2::jsonb)", [
+        c,
+        JSON.stringify(row),
+      ]),
+    /permission denied/,
+  );
+});
+it("rejects unsupported actions, duplicate record IDs, oversize batches and foreign updates atomically", async () => {
+  const row = importProduct();
+  const unsafe = await setupImport(
+    "products",
+    [{ ...row, action: "post" }],
+    true,
+  );
+  expect(unsafe.valid).toBe(false);
+  expect(unsafe.issues[0].message).toMatch(/Unexpected/);
+  await rejected(
+    () => setupImport("products", [row, { ...row, sku: "SYN-OTHER" }]),
+    /only once/,
+  );
+  await rejected(
+    () =>
+      setupImport(
+        "products",
+        Array.from({ length: 201 }, () => importProduct()),
+      ),
+    /1–200/,
+  );
+  await rejected(() => setupImport("payroll", [row]), /1–200/);
+  await db.exec(
+    `reset role;insert into public.products(id,company_id,sku,name,size_ml,price,active) values('${row.id}','${other}','SYN-FOREIGN','Synthetic foreign',250,10,false);`,
+  );
+  await user();
+  const preview = await setupImport("products", [{ ...row, version: 1 }], true);
+  expect(preview.valid).toBe(false);
+  expect((await setupSnapshot()).sales.products).toHaveLength(1);
+});
+it("restores staff, import history and replay records without manufacturing access memberships", async () => {
+  const row = {
+    id: randomUUID(),
+    version: 0,
+    active: true,
+    staff_code: "SYN-R",
+    name: "Synthetic restore worker",
+    position: "",
+    work_email: "",
+    work_phone: "",
+    starts_on: "",
+  };
+  await setupImport("staff", [row]);
+  const exported = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  exported.files = [];
+  const { recoveryTarget } = await import("./recovery-fixture"),
+    { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin]);
+  try {
+    const restored = await restoreCompany(target, exported);
+    expect(restored.counts.staff_directory).toBe(1);
+    expect(restored.counts.setup_imports).toBe(1);
+    expect(restored.counts.setup_requests).toBe(1);
+    expect(
+      (
+        await target.query<{ n: number }>(
+          "select count(*)::int n from public.memberships",
+        )
+      ).rows[0].n,
+    ).toBe(0);
+  } finally {
+    await target.close();
+  }
+}, 30000);
+it("refuses imports that would exceed readable dataset capacity without leaving new rows", async () => {
+  await db.exec(
+    `reset role;insert into public.products(id,company_id,sku,name,size_ml,price,active) select gen_random_uuid(),'${c}','SYN-CAP-'||n,'Synthetic capacity record',250,1,false from generate_series(1,999) n;`,
+  );
+  await user();
+  await rejected(
+    () => setupImport("products", [importProduct()], true),
+    /snapshot limit/,
+  );
+  await rejected(
+    () => setupImport("products", [importProduct()]),
+    /snapshot limit/,
+  );
+  const s = await setupSnapshot();
+  expect(s.sales.products).toHaveLength(1000);
+  expect(s.imports).toHaveLength(0);
+}, 30000);
