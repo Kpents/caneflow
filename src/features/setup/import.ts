@@ -223,6 +223,7 @@ export function planImport(dataset: Dataset, text: string, state: SetupState) {
         throw Error(
           "Use an exported version for updates; new records use a blank ID and version 0.",
         );
+      row.active = row.active.toLowerCase();
       if (row.active !== "true" && row.active !== "false")
         throw Error("active must be true or false.");
       const base: ImportRow = {

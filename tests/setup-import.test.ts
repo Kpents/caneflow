@@ -213,6 +213,13 @@ it("requires explicit IDs for existing keys and valid staff dates without import
     s,
   );
   expect(p.issues[0].message).toMatch(/valid/);
+  const uppercase = planImport(
+    "staff",
+    csvFile([h, ["", "0", "NEW", "Synthetic", "", "", "", "", "TRUE"]]),
+    empty(),
+  );
+  expect(uppercase.issues).toEqual([]);
+  expect(uppercase.records[0].active).toBe(true);
   p = planImport("staff", exportCurrent("staff", s), s);
   expect(p.issues).toEqual([]);
   expect(p.records[0]).toMatchObject({

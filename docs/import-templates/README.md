@@ -24,7 +24,7 @@ For changes to existing records, use **Export current records for editing** insi
 
 ## CSV rules
 
-Save as **CSV UTF-8 (comma-separated)**, up to 200 data records and 500 KB per file. Keep the header names; column order can change. Use true or false for active. Use exact decimals with a dot and at most four decimal places, without GHS symbols, grouping commas or exponents. Format phone columns as text in your spreadsheet before editing so leading zeros survive. Dates use YYYY-MM-DD; do not let the spreadsheet rewrite them into an ambiguous local format.
+Save as **CSV UTF-8 (comma-separated)**, up to 200 data records and 500 KB per file. Keep the header names; column order can change. Use true or false for active; uppercase TRUE/FALSE exported by spreadsheets is accepted. Use exact decimals with a dot and at most four decimal places, without GHS symbols, grouping commas or exponents. Format phone columns as text in your spreadsheet before editing so leading zeros survive. Dates use YYYY-MM-DD; do not let the spreadsheet rewrite them into an ambiguous local format.
 
 For a new record, leave id blank and version blank or 0. For an update, retain the exported id and version. Blank optional fields clear those existing values, including wholesale_price, phone/address and staff start date. No import deletes a record; active=false deactivates it. Every row's full reviewed values replace the editable fields for that record.
 

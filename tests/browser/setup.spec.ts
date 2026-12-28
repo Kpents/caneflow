@@ -249,15 +249,13 @@ test("server and local validation block incomplete imports without any commit", 
   expect(state.imports).toHaveLength(0);
   csv = csvFile([
     [...headers.products],
-    ["", "0", "SYN-PRICE", "Synthetic", "250", "20", "", "true"],
+    ["", "0", "SYN-PRICE", "Synthetic", "250", "20", "", "TRUE"],
   ]);
-  await page
-    .getByLabel("CSV file", { exact: true })
-    .setInputFiles({
-      name: "synthetic-price.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from(csv),
-    });
+  await page.getByLabel("CSV file", { exact: true }).setInputFiles({
+    name: "synthetic-price.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(csv),
+  });
   await expect(
     page.getByText("Server validation passed. No changes were saved.", {
       exact: false,
