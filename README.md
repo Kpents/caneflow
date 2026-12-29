@@ -41,3 +41,5 @@ Use **Stock counts & adjustments** for [specific-lot physical counts and indepen
 Administrators can explicitly enable [automatic recurring drafts](docs/22-recurring-automation.md) from Recurring invoices. Native checks run every 15 minutes with bounded generation, current membership checks, error pausing and exact invoice provenance. Drafts still require staff review and posting; real-company automation remains off until explicitly enabled.
 
 Use **Storage locations & transfers** for [physical lot moves, location-scoped consumption and controlled corrections](docs/23-storage-locations.md). Existing stock stays Unassigned until staff records its actual location. Transfers preserve exact total cost and expiry without creating a journal.
+
+Use **Measured yield & production time** for [whole-batch cane/juice observations, actual UTC run times and immutable revisions](docs/24-measured-production.md). Rates use selected actual cane kg, measured undiluted juice litres and recorded elapsed time. They do not change inventory, financial costs or employee hours.

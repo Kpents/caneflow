@@ -20,6 +20,9 @@ import { supabase } from "../../lib/supabase";
 import { Logo } from "../../components/Logo";
 import { Button } from "../../components/ui/button";
 const StorageLocations = lazy(() => import("../operations/StorageLocations"));
+const ProductionMeasurements = lazy(
+  () => import("../operations/ProductionMeasurements"),
+);
 const StockCounts = lazy(() => import("../operations/StockCounts"));
 import { connectCounts } from "../operations/count-api";
 const SalesReturns = lazy(() => import("../sales/SalesReturns"));
@@ -305,6 +308,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
         "purchases",
         "inventory",
         "production",
+        "measurements",
         "reports",
         "data_setup",
         "locations",
@@ -331,11 +335,18 @@ function CompanyWorkspace({ session }: { session: Session }) {
           "returns",
         ]
       : company?.role === "production"
-        ? ["inventory", "production", "production_order", "acceptance"]
+        ? [
+            "inventory",
+            "production",
+            "production_order",
+            "acceptance",
+            "measurements",
+          ]
         : company?.role === "inventory"
           ? ["inventory", "acceptance", "counts", "locations"]
           : [];
   const advancedViews = [
+    "measurements",
     "locations",
     "counts",
     "returns",
@@ -363,6 +374,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
     pos: "POS checkout",
     recurring: "Recurring invoice drafts",
     credits: "Credit allowances",
+    measurements: "Measured yield & production time",
     production: "Production workspace",
     quotation: "Quotations",
     purchase_order: "Purchase orders",
@@ -474,9 +486,21 @@ function CompanyWorkspace({ session }: { session: Session }) {
             </label>
           )}
           {company &&
-          locationConnection &&
-          view === "locations" &&
-          (finance || company.role === "inventory") ? (
+          view === "measurements" &&
+          (finance || company.role === "production") ? (
+            <Suspense
+              fallback={<p role="status">Loading measured production…</p>}
+            >
+              <ProductionMeasurements
+                key={company.id + company.role}
+                client={supabase!}
+                companyId={company.id}
+              />
+            </Suspense>
+          ) : company &&
+            locationConnection &&
+            view === "locations" &&
+            (finance || company.role === "inventory") ? (
             <Suspense fallback={<p role="status">Loading storage…</p>}>
               <StorageLocations
                 key={company.id + company.role}

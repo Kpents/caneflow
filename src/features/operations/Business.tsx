@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, lazy, Suspense } from "react";
 import { Button } from "../../components/ui/button";
 import { exactMoney, decimal, units } from "../accounting/ledger";
 import { csvText } from "../../lib/csv";
@@ -8,7 +8,7 @@ import { reportAt } from "./reports";
 import type { OperationsConnection } from "./api";
 import "./operations.css";
 import CashFlow from "./CashFlow";
-import Performance from "./ManufacturingPerformance";
+const Performance = lazy(() => import("./ManufacturingPerformance"));
 import { cashFlow, cashFlowCsv } from "./cash-flow";
 const money = exactMoney;
 export default function Business({
@@ -564,7 +564,11 @@ export default function Business({
               </table>
             </div>
           </section>
-          <Performance data={data.operations} from={from} to={to} />
+          <Suspense
+            fallback={<p role="status">Loading manufacturing performance…</p>}
+          >
+            <Performance data={data.operations} from={from} to={to} />
+          </Suspense>
           <CashFlow
             data={data}
             connection={connection}

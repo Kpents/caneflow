@@ -4605,3 +4605,311 @@ it("carries receipt location through purchase order conversion and selected stoc
   ).toBe(store);
   expect(s.sales.checkouts).toHaveLength(1);
 });
+async function measurement(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.measurement_command($1,$2,$3::jsonb) id",
+      [tenant, key, JSON.stringify(command)],
+    )
+  ).rows[0].id;
+}
+async function measurementState() {
+  return (
+    await db.query<{ s: any }>("select public.measurement_snapshot($1) s", [c])
+  ).rows[0].s;
+}
+const measurementPayload = (
+  batch: string,
+  extra: Record<string, unknown> = {},
+) => ({
+  action: "record",
+  id: randomUUID(),
+  batch_id: batch,
+  version: 0,
+  cane_item_ids: [raw],
+  extracted_litres: "0.5",
+  started_at: "2026-12-24T08:00:00Z",
+  ended_at: "2026-12-24T08:30:00Z",
+  reason: "Synthetic physical whole-batch measurement",
+  confirmed: true,
+  ...extra,
+});
+it("records measured cane yield and time without financial effects, appends revisions/withdrawal and replays exactly", async () => {
+  await opening();
+  const batch = await make();
+  const before = await snap();
+  await user(production);
+  const command = measurementPayload(batch),
+    key = randomUUID();
+  await measurement(command, key);
+  await measurement(command, key);
+  await rejected(
+    () => measurement({ ...command, extracted_litres: "0.6" }, key),
+    /retry key conflicts/,
+  );
+  let state = await measurementState();
+  expect(state.measurements).toHaveLength(1);
+  expect(state.measurements[0]).toMatchObject({
+    cane_kg: "1.0000",
+    extracted_litres: "0.5000",
+    duration_seconds: 1800,
+    version: 1,
+    state: "recorded",
+    recorded_by: production,
+  });
+  expect(JSON.stringify(state)).not.toMatch(
+    /remaining_value|unit_cost|"amount"|journal_id/,
+  );
+  expect(state.batches[0].inputs[0].quantity).toBe("1");
+  await rejected(
+    () => measurement(measurementPayload(batch)),
+    /Measurement changed/,
+  );
+  await measurement(
+    measurementPayload(batch, {
+      version: 1,
+      extracted_litres: "0.6",
+      reason: "Synthetic corrected measuring vessel reading",
+    }),
+  );
+  state = await measurementState();
+  expect(state.measurements.map((m: any) => m.version)).toEqual([2, 1]);
+  expect(state.measurements[0].previous_id).toBe(command.id);
+  await measurement({
+    action: "withdraw",
+    id: randomUUID(),
+    batch_id: batch,
+    version: 2,
+    reason: "Synthetic invalid physical reading withdrawn",
+    confirmed: true,
+  });
+  state = await measurementState();
+  expect(state.measurements[0].state).toBe("withdrawn");
+  await rejected(
+    () =>
+      measurement({
+        action: "withdraw",
+        id: randomUUID(),
+        batch_id: batch,
+        version: 3,
+        reason: "Synthetic duplicate withdrawal",
+        confirmed: true,
+      }),
+    /recorded measurement is required/,
+  );
+  await user();
+  const after = await snap();
+  expect(after.ledger.journals).toEqual(before.ledger.journals);
+  expect(after.operations.lots).toEqual(before.operations.lots);
+  await db.exec("reset role");
+  await rejected(
+    () =>
+      db.query(
+        "update public.production_measurements set reason=$1 where id=$2",
+        ["Synthetic tamper", command.id],
+      ),
+    /immutable/,
+  );
+  await rejected(
+    () =>
+      db.query("delete from public.production_measurements where id=$1", [
+        command.id,
+      ]),
+    /immutable/,
+  );
+});
+it("rejects invented weights, non-cane units, unrelated/duplicate inputs, invalid measurements and unsupported times atomically", async () => {
+  await opening();
+  const batch = await make();
+  const valid = measurementPayload(batch);
+  for (const [extra, pattern] of [
+    [{ cane_kg: "900" }, /Unexpected measurement field/],
+    [{ cane_item_ids: [pack] }, /raw materials measured in kg/],
+    [{ cane_item_ids: [randomUUID()] }, /raw materials/],
+    [{ cane_item_ids: [raw, raw] }, /each cane input once/],
+    [{ cane_item_ids: [] }, /1–20/],
+    [{ extracted_litres: "0" }, /positive/],
+    [{ extracted_litres: 0.5 }, /exact decimal string/],
+    [{ extracted_litres: "0.12345" }, /exact decimal string/],
+    [{ started_at: "2026-12-23T08:00:00Z" }, /batch date/],
+    [{ ended_at: "2026-12-24T08:00:00Z" }, /finish after/],
+    [{ ended_at: "2026-12-25T08:00:01Z" }, /within 24 hours/],
+    [{ started_at: "2026-12-24T08:00:00+00:00" }, /actual UTC/],
+    [{ confirmed: false }, /Confirm the selected cane/],
+  ] as [Record<string, unknown>, RegExp][]) {
+    await rejected(() => measurement({ ...valid, ...extra }), pattern);
+  }
+  const unused = randomUUID();
+  await cmd({
+    action: "item",
+    id: unused,
+    version: 0,
+    sku: "SYN-UNUSED-CANE",
+    name: "Synthetic unused cane",
+    kind: "raw",
+    unit: "kg",
+    minimum: "0",
+    active: true,
+  });
+  await rejected(
+    () => measurement({ ...valid, cane_item_ids: [unused] }),
+    /absent from actual batch consumption/,
+  );
+  expect((await measurementState()).measurements).toHaveLength(0);
+});
+it("enforces measurement roles, tenant scope, anonymous/direct-write denial and the development lock", async () => {
+  await opening();
+  const batch = await make();
+  const cmd = measurementPayload(batch);
+  await user(inventory);
+  await rejected(() => measurementState(), /Production or finance/);
+  await rejected(() => measurement(cmd), /Production or finance/);
+  await user(sales);
+  await rejected(() => measurement(cmd), /Production or finance/);
+  await user(production);
+  await rejected(
+    () => measurement(cmd, randomUUID(), other),
+    /Production or finance/,
+  );
+  await rejected(
+    () => db.query("select * from public.production_measurements"),
+    /permission denied/,
+  );
+  await rejected(
+    () => db.query("select * from cane_private.measurement_requests"),
+    /permission denied/,
+  );
+  await db.exec("set local role anon");
+  await rejected(() => measurementState(), /permission denied/);
+  await user();
+  await db.exec("reset role");
+  await db.query("update public.companies set environment=$1 where id=$2", [
+    "production",
+    c,
+  ]);
+  await user();
+  await rejected(() => measurement(cmd), /development-only/);
+});
+it("retains measurement facts when its batch is reversed and excludes reversed sources by report end", async () => {
+  await opening();
+  const batch = await make();
+  await measurement(measurementPayload(batch));
+  await cmd({
+    action: "reverse",
+    id: randomUUID(),
+    event_id: batch,
+    date: "2026-12-25",
+    reference: "SYN-MEASUREMENT-REV",
+    reason: "Synthetic controlled batch correction",
+  });
+  const state = await measurementState();
+  expect(state.batches[0]).toMatchObject({
+    reversed: true,
+    reversed_on: "2026-12-25",
+  });
+  await rejected(
+    () => measurement(measurementPayload(batch, { version: 1 })),
+    /reversed batch/,
+  );
+  const { measuredRuns } =
+    await import("../src/features/operations/measurements");
+  expect(measuredRuns(state, "2026-12-01", "2026-12-24").rows).toHaveLength(1);
+  expect(measuredRuns(state, "2026-12-01", "2026-12-25").rows).toHaveLength(0);
+  await measurement({
+    action: "withdraw",
+    id: randomUUID(),
+    batch_id: batch,
+    version: 1,
+    reason: "Synthetic annotation withdrawal after batch correction",
+    confirmed: true,
+  });
+  expect((await measurementState()).measurements).toHaveLength(2);
+});
+it("restores append-only physical measurement revisions and exact replay with unchanged stock/ledger controls", async () => {
+  await opening();
+  const batch = await make();
+  await user(production);
+  await measurement(measurementPayload(batch));
+  await measurement(
+    measurementPayload(batch, { version: 1, extracted_litres: "0.6" }),
+  );
+  await user();
+  const backup = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  backup.files = [];
+  expect(backup.tables.production_measurements).toHaveLength(2);
+  expect(backup.tables.measurement_requests).toHaveLength(2);
+  const { recoveryTarget } = await import("./recovery-fixture");
+  const { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin, production]);
+  try {
+    const result = await restoreCompany(target, backup);
+    expect(result.inventoryReconciled).toBe(true);
+    expect(result.stockValue).toBe("90.0000");
+    expect(
+      (
+        await target.query(
+          "select extracted_litres::text value from public.production_measurements order by version desc",
+        )
+      ).rows[0].value,
+    ).toBe("0.6000");
+  } finally {
+    await target.close();
+  }
+}, 30000);
+it("rejects future physical run completion without saving a reading", async () => {
+  await currentPeriod();
+  await opening();
+  const batch = await make({ date: actualToday(), expiry: "2099-12-31" });
+  const tomorrow = new Date(Date.parse(actualToday()) + 86400000)
+    .toISOString()
+    .slice(0, 10);
+  await rejected(
+    () =>
+      measurement(
+        measurementPayload(batch, {
+          started_at: actualToday() + "T00:00:00Z",
+          ended_at: tomorrow + "T00:00:00Z",
+        }),
+      ),
+    /not in the future/,
+  );
+  expect((await measurementState()).measurements).toHaveLength(0);
+});
+it("keeps withdrawal available when new measurement history reaches its supported capacity", async () => {
+  await opening();
+  const batch = await make();
+  const first = measurementPayload(batch);
+  await measurement(first);
+  await db.exec("reset role");
+  await db.query(
+    `insert into public.production_measurements(id,company_id,batch_id,version,previous_id,state,batch_reference,batch_date,cane_inputs,cane_kg,extracted_litres,started_at,ended_at,duration_seconds,reason,recorded_by) select gen_random_uuid(),company_id,batch_id,n,id,state,batch_reference,batch_date,cane_inputs,cane_kg,extracted_litres,started_at,ended_at,duration_seconds,reason,recorded_by from public.production_measurements cross join generate_series(2,4000) n where id=$1`,
+    [first.id],
+  );
+  await user();
+  await rejected(
+    () => measurement(measurementPayload(batch, { version: 4000 })),
+    /history capacity/,
+  );
+  await measurement({
+    action: "withdraw",
+    id: randomUUID(),
+    batch_id: batch,
+    version: 4000,
+    reason: "Synthetic safety withdrawal at capacity",
+    confirmed: true,
+  });
+  await db.exec("reset role");
+  expect(
+    (
+      await db.query(
+        "select state from public.production_measurements order by version desc limit 1",
+      )
+    ).rows[0].state,
+  ).toBe("withdrawn");
+});

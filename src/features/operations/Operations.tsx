@@ -1,5 +1,12 @@
 import LocationPicker, { locationName } from "./LocationPicker";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  lazy,
+  Suspense,
+  type FormEvent,
+} from "react";
 import { NavLink } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import type { CompanyAccess } from "../accounting/api";
@@ -16,7 +23,7 @@ import {
   type Operation,
 } from "./model";
 import "./operations.css";
-import Performance from "./ManufacturingPerformance";
+const Performance = lazy(() => import("./ManufacturingPerformance"));
 export type OpsView = "purchases" | "inventory" | "production" | "setup";
 const today = () => new Date().toISOString().slice(0, 10);
 const money = (x: string | null) =>
@@ -707,7 +714,13 @@ export default function Operations({
                   </table>
                 </div>
               </section>
-              <Performance data={data} />
+              <Suspense
+                fallback={
+                  <p role="status">Loading manufacturing performance…</p>
+                }
+              >
+                <Performance data={data} />
+              </Suspense>
               <EventHistory
                 data={data}
                 kinds={["production", "cost_allocation"]}
