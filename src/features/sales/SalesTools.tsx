@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  lazy,
+  Suspense,
+  type FormEvent,
+} from "react";
 import { Button } from "../../components/ui/button";
 import { Logo } from "../../components/Logo";
 import { decimal, units, exactMoney } from "../accounting/ledger";
@@ -14,6 +21,7 @@ import {
 import "./sales.css";
 import "../operations/operations.css";
 const today = () => new Date().toISOString().slice(0, 10);
+const RecurringAutomation = lazy(() => import("./RecurringAutomation"));
 const titles = {
   pos: "Point of sale",
   recurring: "Recurring invoice drafts",
@@ -434,6 +442,13 @@ export default function SalesTools({
           )}
           {view === "recurring" && (
             <>
+              {company.role === "administrator" && (
+                <Suspense
+                  fallback={<p role="status">Loading automation controls…</p>}
+                >
+                  <RecurringAutomation connection={connection} />
+                </Suspense>
+              )}
               {schedule && (
                 <section className="panel sales-panel">
                   <h2>

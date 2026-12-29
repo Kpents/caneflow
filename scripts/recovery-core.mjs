@@ -24,6 +24,7 @@ export const recoveryTables = [
   "sales_returns",
   "inventory_control_settings",
   "stock_counts",
+  "invoice_automation",
   "company_profiles",
   "bank_reconciliations",
   "receipt_attachments",
@@ -45,6 +46,7 @@ export const recoveryTables = [
   "acceptance_requests",
   "return_requests",
   "count_requests",
+  "automation_requests",
 ];
 export function verifyManifest(backup) {
   assert.equal(
@@ -145,6 +147,14 @@ export async function restoreCompany(db, backup) {
       }
       if (table === "companies")
         ordered = rows.map((row) => ({ ...row, environment: "development" }));
+      if (table === "invoice_automation")
+        ordered = rows.map((row) => ({
+          ...row,
+          enabled: false,
+          version: row.version + 1,
+          last_status:
+            "Paused after isolated recovery; administrator review required",
+        }));
       // Identifiers come exclusively from the fixed allowlist and trusted schema catalogue.
       const quoted = names
         .map((x) => '"' + x.replaceAll('"', '""') + '"')

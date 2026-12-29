@@ -59,6 +59,10 @@ async function mockWorkspace(
   );
   await page.route("https://caneflow-test.supabase.co/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/automation_snapshot"))
+      return route.fulfill({
+        json: { available: false, due_schedules: 0, settings: null },
+      });
     if (path.includes("/memberships"))
       return route.fulfill({
         json: [
