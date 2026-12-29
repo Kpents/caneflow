@@ -223,6 +223,341 @@ async function parseReturnBusiness(s: any) {
     operations: parseOperations(s.operations),
   };
 }
+async function automationCommand(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.automation_command($1,$2,$3::jsonb) id",
+      [tenant, key, JSON.stringify(command)],
+    )
+  ).rows[0].id;
+}
+async function automationSnapshot(tenant = c) {
+  return (
+    await db.query<{ s: any }>("select public.automation_snapshot($1) s", [
+      tenant,
+    ])
+  ).rows[0].s;
+}
+async function schedulerAvailable() {
+  await db.exec(
+    "reset role;create or replace function cane_private.draft_scheduler_available() returns boolean language sql stable set search_path='' as $$select true$$;",
+  );
+  await user();
+}
+async function tickDrafts() {
+  await db.exec("reset role");
+  const result = (
+    await db.query<{ n: number }>("select cane_private.generate_due_drafts() n")
+  ).rows[0].n;
+  await user();
+  return result;
+}
+async function autoSchedule(extra: Record<string, unknown> = {}) {
+  const schedule = randomUUID();
+  await flow({
+    action: "schedule_save",
+    id: schedule,
+    version: 0,
+    name: "Synthetic automatic recurring schedule",
+    customer_id: customer,
+    pricing: "retail",
+    lines: [{ product_id: product, quantity: "1" }],
+    starts_on: actualToday(),
+    ends_on: null,
+    interval_months: 1,
+    terms_days: 7,
+    active: true,
+    ...extra,
+  });
+  return schedule;
+}
+const enableAutomation = (extra: Record<string, unknown> = {}) => ({
+  enabled: true,
+  version: 0,
+  max_per_run: 3,
+  reason: "Synthetic administrator reviewed automatic draft generation",
+  confirmed: true,
+  ...extra,
+});
+it("keeps recurring automation disabled by default, requires an available scheduler and records exact administrator settings replay", async () => {
+  expect((await automationSnapshot()).settings).toBeNull();
+  await rejected(
+    () => automationCommand(enableAutomation()),
+    /scheduling is unavailable/,
+  );
+  expect(await tickDrafts()).toBe(0);
+  await schedulerAvailable();
+  const command = enableAutomation(),
+    key = randomUUID();
+  await automationCommand(command, key);
+  await automationCommand(command, key);
+  expect((await automationSnapshot()).settings).toMatchObject({
+    enabled: true,
+    owner_id: admin,
+    version: 1,
+    max_per_run: 3,
+  });
+  await rejected(
+    () => automationCommand({ ...command, max_per_run: 4 }, key),
+    /retry key conflicts/,
+  );
+  await automationCommand(
+    enableAutomation({
+      enabled: false,
+      version: 1,
+      reason: "Synthetic explicit pause",
+    }),
+  );
+  expect((await automationSnapshot()).settings.enabled).toBe(false);
+  await rejected(
+    () => automationCommand(enableAutomation()),
+    /settings changed/,
+  );
+});
+it("generates due drafts through canonical recurrence without stock, financial posting or duplicate occurrences", async () => {
+  const schedule = await autoSchedule();
+  await schedulerAvailable();
+  await automationCommand(enableAutomation());
+  expect(await tickDrafts()).toBe(1);
+  expect(await tickDrafts()).toBe(0);
+  const state = (
+    await db.query<{ s: any }>("select public.sales_snapshot($1) s", [c])
+  ).rows[0].s;
+  expect(state.invoices).toHaveLength(1);
+  expect(state.invoices[0]).toMatchObject({
+    state: "draft",
+    total: "20.0000",
+    journal_id: null,
+  });
+  expect(state.occurrences).toHaveLength(1);
+  expect((await snap()).ledger.journals).toHaveLength(0);
+  expect((await snap()).operations.events).toHaveLength(0);
+  expect((await automationSnapshot()).settings.generated).toBe(1);
+  await rejected(
+    () =>
+      flow({
+        action: "schedule_generate",
+        id: schedule,
+        version: 1,
+        invoice_id: randomUUID(),
+      }),
+    /Schedule changed/,
+  );
+  expect(
+    (await db.query<{ s: string }>("select auth.uid()::text s")).rows[0].s,
+  ).toBe(admin);
+});
+it("bounds recurring catch-up to one occurrence per schedule per run and respects the configured draft limit", async () => {
+  const date = new Date();
+  const start = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 1, 1),
+  )
+    .toISOString()
+    .slice(0, 10);
+  const one = await autoSchedule({ starts_on: start }),
+    two = await autoSchedule({ starts_on: start });
+  await schedulerAvailable();
+  await automationCommand(enableAutomation({ max_per_run: 1 }));
+  expect(await tickDrafts()).toBe(1);
+  expect(await tickDrafts()).toBe(1);
+  const state = (
+    await db.query<{ s: any }>("select public.sales_snapshot($1) s", [c])
+  ).rows[0].s;
+  expect(state.occurrences).toHaveLength(2);
+  expect(new Set(state.occurrences.map((r: any) => r.schedule_id))).toEqual(
+    new Set([one, two]),
+  );
+});
+it("pauses automatic drafts when the approving administrator loses access, is banned or the company leaves development", async () => {
+  await autoSchedule();
+  await schedulerAvailable();
+  await automationCommand(enableAutomation());
+  await db.exec(
+    `reset role;update public.memberships set role='accountant' where company_id='${c}' and user_id='${admin}';`,
+  );
+  expect(await tickDrafts()).toBe(0);
+  await db.exec(
+    `reset role;update public.memberships set role='administrator' where company_id='${c}' and user_id='${admin}';`,
+  );
+  await user();
+  expect((await automationSnapshot()).settings.enabled).toBe(false);
+  await automationCommand(enableAutomation({ version: 2 }));
+  await db.exec(
+    `reset role;alter table auth.users add column banned_until timestamptz;update auth.users set banned_until='2099-12-31' where id='${admin}';`,
+  );
+  expect(await tickDrafts()).toBe(0);
+  expect((await automationSnapshot()).settings.enabled).toBe(false);
+  await db.exec(
+    `reset role;update auth.users set banned_until=null where id='${admin}';`,
+  );
+  await user();
+  await automationCommand(enableAutomation({ version: 4 }));
+  await db.exec(
+    `reset role;update public.companies set environment='production' where id='${c}';`,
+  );
+  expect(await tickDrafts()).toBe(0);
+  expect((await automationSnapshot()).settings.enabled).toBe(false);
+  expect((await snap()).sales.invoices).toHaveLength(0);
+});
+it("rolls back a company's draft group and pauses when a due schedule fails validation", async () => {
+  await sale({
+    action: "product",
+    id: product,
+    version: 1,
+    sku: "SYN-250",
+    name: "Synthetic juice",
+    size_ml: 250,
+    price: "20",
+    wholesale_price: "10",
+    active: true,
+  });
+  await autoSchedule({ id: id(801) });
+  await autoSchedule({ id: id(802), pricing: "wholesale" });
+  await sale({
+    action: "product",
+    id: product,
+    version: 2,
+    sku: "SYN-250",
+    name: "Synthetic juice",
+    size_ml: 250,
+    price: "20",
+    wholesale_price: null,
+    active: true,
+  });
+  await schedulerAvailable();
+  await automationCommand(enableAutomation());
+  expect(await tickDrafts()).toBe(0);
+  const state = (
+    await db.query<{ s: any }>("select public.sales_snapshot($1) s", [c])
+  ).rows[0].s;
+  expect(state.invoices).toHaveLength(0);
+  expect(state.occurrences).toHaveLength(0);
+  expect(state.schedules.every((s: any) => s.version === 1)).toBe(true);
+  expect((await automationSnapshot()).settings).toMatchObject({
+    enabled: false,
+    generated: 0,
+  });
+});
+it("denies client execution of the global worker and protects automation settings from roles, tenants and actor spoofing", async () => {
+  await user(sales);
+  await rejected(() => automationSnapshot(), /Administrator/);
+  await rejected(() => automationCommand(enableAutomation()), /Administrator/);
+  await user();
+  await rejected(() => automationSnapshot(other), /Administrator/);
+  await rejected(
+    () => automationCommand({ ...enableAutomation(), owner_id: sales }),
+    /Invalid automation/,
+  );
+  await rejected(
+    () => db.query("select cane_private.generate_due_drafts()"),
+    /permission denied/,
+  );
+  await rejected(
+    () => db.query("select * from public.invoice_automation"),
+    /permission denied/,
+  );
+  await db.exec("set local role anon");
+  await rejected(() => automationSnapshot(), /permission denied/);
+  await user();
+});
+it("restores recurring automation paused even when its exported policy was enabled", async () => {
+  await autoSchedule();
+  await schedulerAvailable();
+  await automationCommand(enableAutomation());
+  const exported = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  exported.files = [];
+  expect(exported.tables.invoice_automation[0].enabled).toBe(true);
+  const { recoveryTarget } = await import("./recovery-fixture"),
+    { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin, production, inventory, sales]);
+  try {
+    const restored = await restoreCompany(target, exported);
+    expect(restored.counts.invoice_automation).toBe(1);
+    const cfg = (
+      await target.query<{
+        enabled: boolean;
+        version: number;
+        last_status: string;
+      }>("select enabled,version,last_status from public.invoice_automation")
+    ).rows[0];
+    expect(cfg.enabled).toBe(false);
+    expect(cfg.version).toBe(2);
+    expect(cfg.last_status).toMatch(/recovery/);
+    expect(
+      (
+        await target.query<{ n: number }>(
+          "select cane_private.generate_due_drafts() n",
+        )
+      ).rows[0].n,
+    ).toBe(0);
+  } finally {
+    await target.close();
+  }
+}, 30000);
+it("restores the scheduler caller identity and audits the exact automatically generated invoice IDs", async () => {
+  await autoSchedule();
+  await schedulerAvailable();
+  await automationCommand(enableAutomation());
+  await user(inventory);
+  await db.exec("reset role");
+  expect(
+    (
+      await db.query<{ n: number }>(
+        "select cane_private.generate_due_drafts() n",
+      )
+    ).rows[0].n,
+  ).toBe(1);
+  expect(
+    (await db.query<{ id: string }>("select auth.uid()::text id")).rows[0].id,
+  ).toBe(inventory);
+  const audit = (
+    await db.query<{ detail: any }>(
+      "select detail from public.audit_events where company_id=$1 and action='automation.scheduled'",
+      [c],
+    )
+  ).rows[0].detail;
+  const invoice = (
+    await db.query<{ id: string }>(
+      "select id from public.sales_invoices where company_id=$1",
+      [c],
+    )
+  ).rows[0].id;
+  expect(audit).toMatchObject({
+    origin: "database_scheduler",
+    drafts: 1,
+    invoice_ids: [invoice],
+    generation_failed: false,
+  });
+  await user();
+});
+it("permits an emergency pause when new automation approvals reach history capacity", async () => {
+  await schedulerAvailable();
+  await automationCommand(enableAutomation());
+  await db.exec("reset role");
+  await db.query(
+    "insert into cane_private.automation_requests select $1,gen_random_uuid(),'{}'::jsonb,$1 from generate_series(1,3999)",
+    [c],
+  );
+  await user();
+  await rejected(
+    () => automationCommand(enableAutomation({ version: 1, max_per_run: 2 })),
+    /history capacity/,
+  );
+  await automationCommand(
+    enableAutomation({
+      enabled: false,
+      version: 1,
+      reason: "Synthetic emergency pause at capacity",
+    }),
+  );
+  expect((await automationSnapshot()).settings.enabled).toBe(false);
+});
 async function countCommand(
   command: Record<string, unknown>,
   key = randomUUID(),

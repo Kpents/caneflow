@@ -37,3 +37,5 @@ Use **Data setup & import** to prepare reviewed master records with [blank CSV t
 Use **Sales returns & refunds** for [inspected batch-linked returns, original-cost restocking/discard, commercial credits and refunds already paid](docs/20-sales-returns.md). Finance records and corrects the linked facts; sales has cost-redacted history. The app initiates no external payment and does not issue approved statutory tax credit notes.
 
 Use **Stock counts & adjustments** for [specific-lot physical counts and independent finance approval](docs/21-stock-counts.md). Drafts/submissions change no stock; approved variances retain exact cost and linked correction history. Self-approval is blocked. Location/unit-conversion and zero-valued-only adjustment boundaries are documented in the guide.
+
+Administrators can explicitly enable [automatic recurring drafts](docs/22-recurring-automation.md) from Recurring invoices. Native checks run every 15 minutes with bounded generation, current membership checks, error pausing and exact invoice provenance. Drafts still require staff review and posting; real-company automation remains off until explicitly enabled.
