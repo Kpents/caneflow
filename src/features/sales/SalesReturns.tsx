@@ -1,3 +1,4 @@
+import LocationPicker from "../operations/LocationPicker";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/button";
 import type { CompanyAccess } from "../accounting/api";
@@ -147,6 +148,7 @@ export default function SalesReturns({
       reference: f.reference,
       reason: f.reason,
       disposition,
+      location_id: f.location_id,
       method: refund > 0n ? f.method : null,
       expected_due: decimal(due),
       expected_refund: decimal(refund),
@@ -288,6 +290,12 @@ export default function SalesReturns({
               {invoice && (
                 <form className="planning-editor" onSubmit={save}>
                   <fieldset disabled={busy}>
+                    {disposition === "restock" && (
+                      <LocationPicker
+                        locations={data.locations}
+                        label="Return restock location"
+                      />
+                    )}
                     <p>
                       Original invoice: {exactMoney(invoice.total)} · net
                       collected: {exactMoney(invoice.paid)} · prior credits:{" "}

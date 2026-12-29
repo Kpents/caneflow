@@ -4138,3 +4138,470 @@ it("denies foreign and anonymous acceptance access and restores the immutable ac
     await target.close();
   }
 }, 30000);
+async function storage(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.location_command($1,$2,$3::jsonb) id",
+      [tenant, key, JSON.stringify(command)],
+    )
+  ).rows[0].id;
+}
+async function storageState() {
+  return (
+    await db.query<{ s: any }>("select public.location_snapshot($1) s", [c])
+  ).rows[0].s;
+}
+async function location(code = "SYN-STORE") {
+  const location = randomUUID();
+  await storage({
+    action: "location",
+    id: location,
+    version: 0,
+    code,
+    name: "Synthetic " + code,
+    active: true,
+  });
+  return location;
+}
+async function move(
+  lot: any,
+  target: string | null,
+  quantity = "2",
+  overrides: Record<string, unknown> = {},
+) {
+  const command = {
+    action: "transfer",
+    id: randomUUID(),
+    date: "2026-12-24",
+    reference: "Synthetic transfer " + randomUUID(),
+    lot_id: lot.id,
+    expected_remaining: lot.remaining,
+    source_location_id: lot.location_id ?? null,
+    location_id: target,
+    quantity,
+    destination_code: "MOVE-" + randomUUID(),
+    reason: "Synthetic physically verified transfer",
+    confirmed: true,
+    ...overrides,
+  };
+  await storage(command);
+  return command;
+}
+
+it("moves partial lots with exact cost conservation, no journal, immutable provenance and safe retry", async () => {
+  await opening();
+  const target = await location();
+  const before = await storageState();
+  const source = before.lots.find((l: any) => l.item_id === raw);
+  const journals = (await db.query("select count(*) n from public.journals"))
+    .rows[0].n;
+  const command = {
+    action: "transfer",
+    id: randomUUID(),
+    date: "2026-12-24",
+    reference: "SYN-EXACT-TRANSFER",
+    lot_id: source.id,
+    expected_remaining: source.remaining,
+    source_location_id: null,
+    location_id: target,
+    quantity: "3.25",
+    destination_code: "SYN-MOVED-RAW",
+    reason: "Synthetic physical move",
+    confirmed: true,
+  };
+  const key = randomUUID();
+  await user(inventory);
+  await storage(command, key);
+  await storage(command, key);
+  await rejected(
+    () => storage({ ...command, quantity: "4" }, key),
+    /retry key conflicts/,
+  );
+  const state = await storageState();
+  const moved = state.lots.find((l: any) => l.code === "SYN-MOVED-RAW");
+  expect(moved).toMatchObject({
+    location_id: target,
+    source_lot_id: source.id,
+    quantity: "3.2500",
+    remaining: "3.2500",
+    value: null,
+    remaining_value: null,
+    expires_on: source.expires_on,
+    received_on: source.received_on,
+  });
+  expect(JSON.stringify(state.transfers)).not.toContain('"cost"');
+  expect(state.transfers[0].journal_id).toBeNull();
+  await user();
+  const finance = await storageState();
+  expect(finance.lots.find((l: any) => l.id === moved.id).remaining_value).toBe(
+    "6.5000",
+  );
+  const { units: stockUnits } =
+    await import("../src/features/accounting/ledger");
+  expect(
+    finance.lots.reduce(
+      (n: bigint, l: any) => n + stockUnits(l.remaining_value),
+      0n,
+    ),
+  ).toBe(900000n);
+  expect(
+    (await db.query("select count(*) n from public.journals")).rows[0].n,
+  ).toBe(journals);
+  await db.exec("reset role");
+  await rejected(
+    () =>
+      db.query("update public.operation_events set reference=$1 where id=$2", [
+        "tampered",
+        command.id,
+      ]),
+    /immutable/,
+  );
+  await user();
+  await rejected(
+    () =>
+      cmd({
+        action: "reverse",
+        id: randomUUID(),
+        event_id: command.id,
+        date: "2026-12-24",
+        reason: "Synthetic invalid generic reverse",
+        reference: "Synthetic blocked generic reversal",
+      }),
+    /linked.*transfer/,
+  );
+});
+it("scopes production and invoice consumption to one location without falling back across stores", async () => {
+  await opening();
+  const store = await location();
+  let state = await storageState();
+  await move(
+    state.lots.find((l: any) => l.item_id === raw),
+    store,
+    "1",
+  );
+  state = await storageState();
+  await move(
+    state.lots.find((l: any) => l.item_id === pack),
+    store,
+    "4",
+  );
+  await rejected(
+    () =>
+      make({
+        location_id: store,
+        output_quantity: "8",
+        inputs: [
+          { item_id: raw, quantity: "2" },
+          { item_id: pack, quantity: "8" },
+        ],
+      }),
+    /Insufficient unexpired stock/,
+  );
+  await user(production);
+  await make({ location_id: store });
+  await user();
+  state = await storageState();
+  const output = state.lots.find((l: any) => l.item_id === finished);
+  expect(output.location_id).toBe(store);
+  await draft();
+  await rejected(() => post(), /Insufficient unexpired stock/);
+  await sale({ action: "post", id: invoice, version: 1, location_id: store });
+  const business = await businessParsed();
+  expect(
+    business.operations.events.find((e) => e.kind === "sale")?.detail
+      .location_id,
+  ).toBe(store);
+  expect(
+    business.operations.lots.find((l) => l.id === output.id)?.remaining,
+  ).toBe("1.0000");
+});
+it("blocks downstream transfer correction and restores original lots with dated nonfinancial history", async () => {
+  await opening();
+  const a = await location(),
+    b = await location("SYN-SECOND");
+  let state = await storageState();
+  const source = state.lots.find((l: any) => l.item_id === raw);
+  const first = await move(source, a, "3");
+  state = await storageState();
+  const destination = state.lots.find((l: any) => l.event_id === first.id);
+  const second = await move(destination, b, "1");
+  const correction = {
+    action: "reverse_transfer",
+    id: first.id,
+    event_id: first.id,
+    date: "2026-12-25",
+    reason: "Synthetic correction",
+    confirmed: true,
+  };
+  await rejected(() => storage(correction), /downstream/);
+  await storage({ ...correction, id: second.id, event_id: second.id });
+  await storage(correction);
+  state = await storageState();
+  expect(state.lots.find((l: any) => l.id === source.id).remaining).toBe(
+    "20.0000",
+  );
+  expect(state.transfers.find((e: any) => e.id === first.id)).toMatchObject({
+    transfer_reversed_on: "2026-12-25",
+    journal_id: null,
+    reversal_id: null,
+  });
+  const { reportAt } = await import("../src/features/operations/reports");
+  const business = await businessParsed();
+  const before = reportAt(business, "2026-12-01", "2026-12-24");
+  const after = reportAt(business, "2026-12-01", "2026-12-25");
+  expect(
+    before.snapshot.operations.lots.find((l: any) => l.id === source.id)
+      ?.remaining,
+  ).toBe("17.0000");
+  expect(
+    after.snapshot.operations.lots.find((l: any) => l.id === source.id)
+      ?.remaining,
+  ).toBe("20.0000");
+  await rejected(
+    () =>
+      move(
+        state.lots.find((l: any) => l.id === source.id),
+        a,
+        "1",
+        { date: "2026-12-24" },
+      ),
+    /latest stock movement/,
+  );
+});
+it("validates location ownership, quantities, stale sources, periods, deactivation and permission boundaries", async () => {
+  await opening();
+  const store = await location();
+  let state = await storageState();
+  const source = state.lots.find((l: any) => l.item_id === pack);
+  await rejected(() => move(source, store, "0.5"), /Pieces must be whole/);
+  await rejected(() => move(source, null), /different destination/);
+  await rejected(() => move(source, randomUUID()), /active company storage/);
+  await rejected(
+    () => move(source, store, "1", { source_location_id: store }),
+    /Source location changed/,
+  );
+  await move(source, store, "2");
+  await rejected(() => move(source, store, "1"), /quantity changed/);
+  await rejected(
+    () =>
+      storage({
+        action: "location",
+        id: store,
+        version: 1,
+        code: "SYN-STORE",
+        name: "Synthetic inactive",
+        active: false,
+      }),
+    /remaining stock/,
+  );
+  await user(inventory);
+  await rejected(() => location("SYN-NOPE"), /Administrator/);
+  await user(production);
+  await rejected(() => storageState(), /Inventory or finance/);
+  await rejected(() => move(source, store), /Inventory or finance/);
+  await user(sales);
+  expect(
+    (await db.query<{ s: any }>("select public.location_choices($1) s", [c]))
+      .rows[0].s,
+  ).toHaveLength(1);
+  await rejected(() => storageState(), /Inventory or finance/);
+  await user();
+  await rejected(
+    () =>
+      storage(
+        {
+          action: "location",
+          id: randomUUID(),
+          version: 0,
+          code: "SYN-OTHER",
+          name: "Synthetic other",
+          active: true,
+        },
+        randomUUID(),
+        other,
+      ),
+    /Inventory or finance/,
+  );
+  await db.exec("set local role anon");
+  await rejected(() => storageState(), /permission denied/);
+  await user();
+  await db.exec("reset role");
+  await db.exec(
+    `update public.fiscal_periods set locked=true where company_id='${c}'`,
+  );
+  await user();
+  state = await storageState();
+  await rejected(
+    () =>
+      move(
+        state.lots.find((l: any) => l.item_id === raw),
+        store,
+      ),
+    /open fiscal period/,
+  );
+});
+it("transfers zero-cost and expired stock without inventing cost or extending expiry", async () => {
+  await opening();
+  const store = await location();
+  const state = await storageState();
+  const source = state.lots.find((l: any) => l.item_id === raw);
+  await db.exec("reset role");
+  await db.query(
+    "update public.stock_lots set value=0,remaining_value=0,expires_on=$1 where id=$2",
+    ["2026-12-24", source.id],
+  );
+  await user();
+  const first = await move({ ...source, remaining: "20.0000" }, store, "20", {
+    date: "2026-12-25",
+  });
+  const after = await storageState();
+  const moved = after.lots.find((l: any) => l.event_id === first.id);
+  expect(moved).toMatchObject({
+    value: "0.0000",
+    remaining_value: "0.0000",
+    expires_on: "2026-12-24",
+  });
+  await rejected(
+    () => make({ date: "2026-12-25", location_id: store }),
+    /Insufficient unexpired stock/,
+  );
+});
+it("restores location lots and nonfinancial corrections with unchanged inventory controls", async () => {
+  await opening();
+  const store = await location();
+  const state = await storageState();
+  const source = state.lots.find((l: any) => l.item_id === raw);
+  const first = await move(source, store, "2");
+  await storage({
+    action: "reverse_transfer",
+    id: first.id,
+    event_id: first.id,
+    date: "2026-12-25",
+    reason: "Synthetic recovery correction",
+    confirmed: true,
+  });
+  const backup = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  backup.files = [];
+  expect(backup.tables.stock_locations).toHaveLength(1);
+  expect(backup.tables.location_requests).toHaveLength(3);
+  const { recoveryTarget } = await import("./recovery-fixture");
+  const { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin]);
+  try {
+    const result = await restoreCompany(target, backup);
+    expect(result.inventoryReconciled).toBe(true);
+    expect(result.stockValue).toBe("90.0000");
+    expect(
+      (
+        await target.query(
+          "select transfer_reversed_on::text d from public.operation_events where kind='transfer'",
+        )
+      ).rows[0].d,
+    ).toBe("2026-12-25");
+  } finally {
+    await target.close();
+  }
+}, 30000);
+it("keeps returned and independently counted found stock in the reviewed physical location", async () => {
+  await returnFixture();
+  const store = await location();
+  const ret = returnPayload({ location_id: store });
+  await returned(ret);
+  let state = await storageState();
+  const returnEvent = (await snap()).sales.returns[0].event_id;
+  const returnedLot = state.lots.find((l: any) => l.event_id === returnEvent);
+  expect(returnedLot.location_id).toBe(store);
+  expect(returnedLot.source_lot_id).not.toBeNull();
+  await countCommand({
+    action: "settings",
+    id: c,
+    variance_account: accounts.waste,
+  });
+  await user(inventory);
+  const rid = randomUUID();
+  await countCommand({
+    action: "save",
+    id: rid,
+    version: 0,
+    date: "2026-12-24",
+    reference: "SYN-LOC-COUNT",
+    notes: "Synthetic found stock in same store",
+    lines: [{ lot_id: returnedLot.id, expected_remaining: "1", counted: "2" }],
+  });
+  await countCommand({ action: "submit", id: rid, version: 1 });
+  await user();
+  await countCommand({
+    action: "approve",
+    id: rid,
+    version: 2,
+    gain_costs: [{ lot_id: returnedLot.id, unit_cost: "1" }],
+    reason: "Synthetic independently reviewed gain",
+    confirmed: true,
+  });
+  const count = (await countSnapshot()).counts[0];
+  state = await storageState();
+  expect(
+    state.lots.find((l: any) => l.event_id === count.event_id),
+  ).toMatchObject({ location_id: store, source_lot_id: returnedLot.id });
+});
+it("carries receipt location through purchase order conversion and selected stock location through POS checkout", async () => {
+  await currentPeriod();
+  const store = await location();
+  const d = planDraft("purchase_order", {
+    party_id: supplier,
+    lines: [{ item_id: raw, quantity: "2", unit_cost: "2" }],
+  });
+  await plan(d);
+  await plan({ action: "issue", id: d.id, kind: d.kind, version: 1 });
+  const receipt = randomUUID();
+  await plan({
+    action: "convert",
+    kind: d.kind,
+    id: d.id,
+    version: 2,
+    result_id: receipt,
+    date: "2026-12-24",
+    due_date: "2026-12-31",
+    reference: "SYN-LOC-PO",
+    location_id: store,
+    notes: "Synthetic reviewed location",
+    lines: [
+      {
+        item_id: raw,
+        quantity: "2",
+        unit_cost: "2",
+        lot: "SYN-LOC-PO-LOT",
+        expiry: "2026-12-31",
+      },
+    ],
+  });
+  let state = await storageState();
+  expect(state.lots.find((l: any) => l.event_id === receipt).location_id).toBe(
+    store,
+  );
+  await opening();
+  await make();
+  state = await storageState();
+  await move(
+    state.lots.find((l: any) => l.item_id === finished),
+    store,
+    "4",
+  );
+  await user(sales);
+  const command = checkout({ location_id: store });
+  await flow(command);
+  await user();
+  const s = await snap();
+  expect(
+    s.operations.events.find(
+      (e: any) => e.kind === "sale" && e.document_id === command.invoice_id,
+    ).detail.location_id,
+  ).toBe(store);
+  expect(s.sales.checkouts).toHaveLength(1);
+});

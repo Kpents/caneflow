@@ -1,3 +1,4 @@
+import { locationName } from "./LocationPicker";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/button";
 import type { CompanyAccess } from "../accounting/api";
@@ -393,6 +394,7 @@ export default function StockCounts({
                             {data.lots.map((l) => (
                               <option key={l.id} value={l.id}>
                                 {l.code} ·{" "}
+                                {locationName(data.locations, l.location_id)} ·{" "}
                                 {
                                   data.items.find((i) => i.id === l.item_id)
                                     ?.name
@@ -514,8 +516,8 @@ export default function StockCounts({
                   <ul>
                     {review.record.lines.map((l) => (
                       <li key={l.lot_id}>
-                        {l.code}: book {l.expected_remaining} → physical{" "}
-                        {l.counted}
+                        {l.code} ({locationName(data.locations, l.location_id)}
+                        ): book {l.expected_remaining} → physical {l.counted}
                         {finance && l.expected_value !== undefined
                           ? " · book value " + money(l.expected_value)
                           : ""}
@@ -652,8 +654,9 @@ export default function StockCounts({
                         <ul>
                           {c.lines.map((l) => (
                             <li key={l.lot_id}>
-                              {l.code}: book {l.expected_remaining}, physical{" "}
-                              {l.counted}
+                              {l.code} (
+                              {locationName(data.locations, l.location_id)}):
+                              book {l.expected_remaining}, physical {l.counted}
                               {l.adjustment !== undefined
                                 ? ", adjustment " + l.adjustment
                                 : ""}

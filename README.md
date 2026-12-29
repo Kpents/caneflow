@@ -39,3 +39,5 @@ Use **Sales returns & refunds** for [inspected batch-linked returns, original-co
 Use **Stock counts & adjustments** for [specific-lot physical counts and independent finance approval](docs/21-stock-counts.md). Drafts/submissions change no stock; approved variances retain exact cost and linked correction history. Self-approval is blocked. Location/unit-conversion and zero-valued-only adjustment boundaries are documented in the guide.
 
 Administrators can explicitly enable [automatic recurring drafts](docs/22-recurring-automation.md) from Recurring invoices. Native checks run every 15 minutes with bounded generation, current membership checks, error pausing and exact invoice provenance. Drafts still require staff review and posting; real-company automation remains off until explicitly enabled.
+
+Use **Storage locations & transfers** for [physical lot moves, location-scoped consumption and controlled corrections](docs/23-storage-locations.md). Existing stock stays Unassigned until staff records its actual location. Transfers preserve exact total cost and expiry without creating a journal.

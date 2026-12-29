@@ -1,3 +1,4 @@
+import LocationPicker from "../operations/LocationPicker";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/ui/button";
 import { units, exactMoney } from "../accounting/ledger";
@@ -526,6 +527,16 @@ export default function Planning({
               )}
               {convert && (
                 <>
+                  {["purchase_order", "production_order"].includes(kind) && (
+                    <LocationPicker
+                      locations={ops?.locations}
+                      label={
+                        kind === "production_order"
+                          ? "Production input and output location"
+                          : "Receipt storage location"
+                      }
+                    />
+                  )}
                   <p>
                     {kind === "quotation"
                       ? "Creates an invoice draft for review. It does not post revenue or send a customer invoice."

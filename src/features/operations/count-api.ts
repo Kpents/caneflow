@@ -4,6 +4,7 @@ export interface CountLine {
   lot_id: string;
   item_id: string;
   code: string;
+  location_id?: string | null;
   expiry: string | null;
   expected_remaining: string;
   expected_value?: string;
@@ -30,6 +31,7 @@ export interface StockCount {
   event_id: string | null;
 }
 export interface CountState {
+  locations?: import("./LocationPicker").StorageLocation[];
   counts: StockCount[];
   lots: Lot[];
   items: StockItem[];
