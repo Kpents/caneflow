@@ -23,6 +23,9 @@ export const recoveryTables = [
   "operation_events",
   "stock_lots",
   "production_measurements",
+  "wip_settings",
+  "manufacturing_jobs",
+  "labour_cost_pools",
   "sales_returns",
   "inventory_control_settings",
   "stock_counts",
@@ -51,6 +54,7 @@ export const recoveryTables = [
   "automation_requests",
   "location_requests",
   "measurement_requests",
+  "wip_requests",
 ];
 export function verifyManifest(backup) {
   assert.equal(
@@ -195,8 +199,18 @@ export async function restoreCompany(db, backup) {
     const counts = Object.fromEntries(
       recoveryTables.map((t) => [t, backup.tables[t].length]),
     );
+    const wip = await db.query("select cane_private.wip_control($1) control", [
+      backup.company_id,
+    ]);
+    assert.equal(
+      BigInt(wip.rows[0].control.difference.replace(".", "")),
+      0n,
+      "Restored WIP does not reconcile",
+    );
     await db.exec("commit");
     return {
+      wipReconciled: true,
+      wipControl: wip.rows[0].control,
       counts,
       trialBalanceDifference: balance.rows[0].difference,
       stockValue: stock.rows[0].value,

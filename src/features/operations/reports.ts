@@ -100,6 +100,7 @@ export function reportAt(b: BusinessState, from: string, to: string) {
       ))
         value += units(allocation.amount ?? "0");
       for (const e of events) {
+        if (e.detail.wip_trace_only === true) continue;
         const consumed = e.detail.consumed as
           { lot_id: string; quantity: string; cost: string }[] | undefined;
         for (const x of consumed ?? [])

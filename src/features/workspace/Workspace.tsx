@@ -23,6 +23,8 @@ const StorageLocations = lazy(() => import("../operations/StorageLocations"));
 const ProductionMeasurements = lazy(
   () => import("../operations/ProductionMeasurements"),
 );
+const WorkInProgress = lazy(() => import("../operations/WorkInProgress"));
+const WorkspaceGuide = lazy(() => import("./WorkspaceGuide"));
 const StockCounts = lazy(() => import("../operations/StockCounts"));
 import { connectCounts } from "../operations/count-api";
 const SalesReturns = lazy(() => import("../sales/SalesReturns"));
@@ -202,6 +204,7 @@ function SignIn({ onNotice }: { onNotice: (value: string) => void }) {
 }
 function CompanyWorkspace({ session }: { session: Session }) {
   const [params, setParams] = useSearchParams();
+  const [guideOpen, setGuideOpen] = useState(false);
   const requestedView = params.get("view");
   const [companies, setCompanies] = useState<CompanyAccess[]>([]);
   const [selected, setSelected] = useState("");
@@ -309,6 +312,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
         "inventory",
         "production",
         "measurements",
+        "wip",
         "reports",
         "data_setup",
         "locations",
@@ -341,12 +345,14 @@ function CompanyWorkspace({ session }: { session: Session }) {
             "production_order",
             "acceptance",
             "measurements",
+            "wip",
           ]
         : company?.role === "inventory"
           ? ["inventory", "acceptance", "counts", "locations"]
           : [];
   const advancedViews = [
     "measurements",
+    "wip",
     "locations",
     "counts",
     "returns",
@@ -374,6 +380,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
     pos: "POS checkout",
     recurring: "Recurring invoice drafts",
     credits: "Credit allowances",
+    wip: "WIP & labour allocation",
     measurements: "Measured yield & production time",
     production: "Production workspace",
     quotation: "Quotations",
@@ -450,6 +457,25 @@ function CompanyWorkspace({ session }: { session: Session }) {
               ))}
             </select>
           </label>
+          {company && (
+            <>
+              <Button
+                variant="outline"
+                onClick={() => setGuideOpen(!guideOpen)}
+              >
+                {guideOpen ? "Hide walkthrough" : "Start walkthrough"}
+              </Button>
+              {guideOpen && (
+                <Suspense fallback={<p role="status">Loading walkthrough…</p>}>
+                  <WorkspaceGuide
+                    key={company.id + company.role}
+                    company={company}
+                    onClose={() => setGuideOpen(false)}
+                  />
+                </Suspense>
+              )}
+            </>
+          )}
           <div className="sales-nav" aria-label="Workspace modules">
             {availableViews
               .filter((v) => !advancedViews.includes(v))
@@ -486,8 +512,18 @@ function CompanyWorkspace({ session }: { session: Session }) {
             </label>
           )}
           {company &&
-          view === "measurements" &&
+          view === "wip" &&
           (finance || company.role === "production") ? (
+            <Suspense fallback={<p role="status">Loading WIP…</p>}>
+              <WorkInProgress
+                key={company.id + company.role}
+                client={supabase!}
+                company={company}
+              />
+            </Suspense>
+          ) : company &&
+            view === "measurements" &&
+            (finance || company.role === "production") ? (
             <Suspense
               fallback={<p role="status">Loading measured production…</p>}
             >
