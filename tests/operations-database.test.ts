@@ -4913,3 +4913,498 @@ it("keeps withdrawal available when new measurement history reaches its supporte
     ).rows[0].state,
   ).toBe("withdrawn");
 });
+async function wip(
+  command: Record<string, unknown>,
+  key = randomUUID(),
+  tenant = c,
+) {
+  return (
+    await db.query<{ id: string }>(
+      "select public.wip_command($1,$2,$3::jsonb) id",
+      [
+        tenant,
+        key,
+        JSON.stringify({
+          reason: "Synthetic reviewed WIP facts",
+          confirmed: true,
+          ...command,
+        }),
+      ],
+    )
+  ).rows[0].id;
+}
+async function wipState() {
+  return (await db.query<{ s: any }>("select public.wip_snapshot($1) s", [c]))
+    .rows[0].s;
+}
+async function wipSetup() {
+  await db.exec("reset role");
+  await db.query(
+    "insert into public.accounts(id,company_id,code,name,kind) values($1,$2,$3,$4,$5)",
+    [id(113), c, "1199", "Synthetic WIP", "Asset"],
+  );
+  await user();
+  await wip({ action: "configure", id: c, version: 0, wip_account: id(113) });
+}
+const startWip = (extra: Record<string, unknown> = {}) => ({
+  action: "start",
+  id: randomUUID(),
+  version: 0,
+  date: "2026-12-24",
+  reference: "SYN-WIP-" + randomUUID(),
+  recipe_id: recipe,
+  recipe_version: 1,
+  planned_quantity: "4",
+  location_id: null,
+  inputs: [
+    { item_id: raw, quantity: "1" },
+    { item_id: pack, quantity: "4" },
+  ],
+  ...extra,
+});
+async function wipExpense(amount = "9") {
+  const expense = randomUUID();
+  await cmd({
+    action: "expense",
+    id: expense,
+    date: "2026-12-24",
+    due_date: "2026-12-31",
+    reference: "SYN-WIP-EXP-" + expense,
+    supplier_id: supplier,
+    expense_account: accounts.expense,
+    amount,
+    notes: "Synthetic recorded labour cost",
+  });
+  const pool = randomUUID();
+  await wip({
+    action: "pool",
+    id: pool,
+    expense_id: expense,
+    category: "labour",
+    total_minutes: "90",
+  });
+  return { expense, pool };
+}
+it("carries actual materials and minute-driven labour through WIP, finished stock, COGS and controlled full correction", async () => {
+  await wipSetup();
+  await opening();
+  const { expense, pool } = await wipExpense();
+  const start = startWip();
+  const key = randomUUID();
+  await wip(start, key);
+  await wip(start, key);
+  let s = await wipState();
+  expect(s.control).toMatchObject({
+    expected: "4.0000",
+    ledger: "4.0000",
+    difference: "0.0000",
+  });
+  const alloc = await wip({
+    action: "allocate",
+    id: start.id,
+    version: 1,
+    pool_id: pool,
+    minutes: "30",
+    date: "2026-12-24",
+  });
+  s = await wipState();
+  expect(s.jobs[0].cost).toBe("7.0000");
+  expect(s.pools[0]).toMatchObject({ used_minutes: 30, allocated: "3.0000" });
+  await rejected(
+    () =>
+      cmd({
+        action: "reverse",
+        id: randomUUID(),
+        event_id: expense,
+        date: "2026-12-24",
+        reference: "SYN-EXP-REV",
+        reason: "Synthetic correction",
+      }),
+    /allocations/,
+  );
+  await user(production);
+  await wip({
+    action: "finish",
+    id: start.id,
+    version: 2,
+    date: "2026-12-24",
+    reference: "SYN-WIP-FINISHED",
+    output_quantity: "4",
+    lot: "SYN-WIP-OUTPUT",
+    expiry: "2026-12-31",
+  });
+  s = await wipState();
+  expect(s.control).toBeNull();
+  expect(s.jobs[0].cost).toBeNull();
+  expect(s.pools).toHaveLength(0);
+  await user();
+  s = await wipState();
+  expect(s.control.difference).toBe("0.0000");
+  expect(s.control.ledger).toBe("0.0000");
+  const finish = s.jobs[0].completion_event_id;
+  await draft();
+  await post();
+  await rejected(
+    () =>
+      wip({ action: "reopen", id: start.id, version: 3, date: "2026-12-25" }),
+    /downstream/,
+  );
+  await rejected(
+    () =>
+      cmd({
+        action: "reverse",
+        id: randomUUID(),
+        event_id: finish,
+        date: "2026-12-25",
+        reference: "SYN-GENERIC-WIP",
+        reason: "Synthetic incorrect shortcut",
+      }),
+    /linked WIP/,
+  );
+  const { reportAt } = await import("../src/features/operations/reports");
+  let b = await businessParsed();
+  expect(
+    reportAt(b, "2026-12-01", "2026-12-24").snapshot.operations.lots.find(
+      (l) => l.code === "SYN-RAW-LOT",
+    )?.remaining,
+  ).toBe("19.0000");
+  expect(b.operations.events.find((e) => e.kind === "sale")?.amount).toBe(
+    "5.2500",
+  );
+  await sale({
+    action: "cancel",
+    id: invoice,
+    date: "2026-12-25",
+    reason: "Synthetic downstream correction",
+  });
+  await wip({ action: "reopen", id: start.id, version: 3, date: "2026-12-25" });
+  expect((await wipState()).control.ledger).toBe("7.0000");
+  await rejected(
+    () =>
+      wip({ action: "cancel", id: start.id, version: 4, date: "2026-12-25" }),
+    /Correct all WIP allocations/,
+  );
+  await wip({
+    action: "reverse_allocation",
+    id: start.id,
+    version: 4,
+    date: "2026-12-25",
+    allocation_id: alloc,
+  });
+  await wip({ action: "cancel", id: start.id, version: 5, date: "2026-12-25" });
+  s = await wipState();
+  expect(s.control).toMatchObject({
+    expected: "0.0000",
+    ledger: "0.0000",
+    difference: "0.0000",
+  });
+  b = await businessParsed();
+  const { summarize } = await import("../src/features/operations/model");
+  expect(summarize(b).stockValue).toBe(900000n);
+  expect(summarize(b).stockLedger).toBe(900000n);
+  expect(
+    reportAt(b, "2026-12-01", "2026-12-24").snapshot.operations.lots.find(
+      (l) => l.code === "SYN-RAW-LOT",
+    )?.remaining,
+  ).toBe("19.0000");
+});
+it("allocates cumulative rounding remainders exactly, caps minutes and corrects latest pool use first", async () => {
+  await wipSetup();
+  await opening();
+  const exp = randomUUID();
+  await cmd({
+    action: "expense",
+    id: exp,
+    date: "2026-12-24",
+    due_date: "2026-12-31",
+    reference: "SYN-ROUND-EXP",
+    supplier_id: supplier,
+    expense_account: accounts.expense,
+    amount: "1",
+  });
+  const pool = randomUUID();
+  await wip({
+    action: "pool",
+    id: pool,
+    expense_id: exp,
+    category: "labour",
+    total_minutes: "3",
+  });
+  const start = startWip();
+  await wip(start);
+  const a = await wip({
+    action: "allocate",
+    id: start.id,
+    version: 1,
+    date: "2026-12-24",
+    pool_id: pool,
+    minutes: "1",
+  });
+  await wip({
+    action: "allocate",
+    id: start.id,
+    version: 2,
+    date: "2026-12-24",
+    pool_id: pool,
+    minutes: "1",
+  });
+  const last = await wip({
+    action: "allocate",
+    id: start.id,
+    version: 3,
+    date: "2026-12-24",
+    pool_id: pool,
+    minutes: "1",
+  });
+  const s = await wipState();
+  expect(s.allocations.map((a: any) => a.amount).sort()).toEqual([
+    "0.3333",
+    "0.3333",
+    "0.3334",
+  ]);
+  expect(s.pools[0].allocated).toBe("1.0000");
+  await rejected(
+    () =>
+      wip({
+        action: "allocate",
+        id: start.id,
+        version: 4,
+        date: "2026-12-24",
+        pool_id: pool,
+        minutes: "1",
+      }),
+    /remaining reviewed minutes/,
+  );
+  await rejected(
+    () =>
+      wip({
+        action: "reverse_allocation",
+        id: start.id,
+        version: 4,
+        date: "2026-12-24",
+        allocation_id: a,
+      }),
+    /latest active allocation/,
+  );
+  await wip({
+    action: "reverse_allocation",
+    id: start.id,
+    version: 4,
+    date: "2026-12-24",
+    allocation_id: last,
+  });
+  expect((await wipState()).pools[0].allocated).toBe("0.6667");
+});
+it("blocks stale/foreign/nonfinance WIP commands, closed periods, fabricated costs and stock insufficiency atomically", async () => {
+  await wipSetup();
+  await opening();
+  const start = startWip();
+  await rejected(
+    () =>
+      wip({
+        ...start,
+        inputs: [
+          { item_id: raw, quantity: "900" },
+          { item_id: pack, quantity: "4" },
+        ],
+      }),
+    /Insufficient/,
+  );
+  await rejected(() => wip({ ...start, amount: "999" }), /Invalid WIP command/);
+  await user(sales);
+  await rejected(() => wip(start), /Production or finance/);
+  await user(inventory);
+  await rejected(() => wipState(), /Production or finance/);
+  await user(production);
+  await rejected(
+    () => wip({ action: "pool", id: randomUUID() }),
+    /Finance access/,
+  );
+  await rejected(
+    () => wip(start, randomUUID(), other),
+    /Production or finance/,
+  );
+  await user();
+  await db.exec("reset role");
+  await db.exec(
+    `update public.fiscal_periods set locked=true where company_id='${c}'`,
+  );
+  await user();
+  await rejected(() => wip(start), /open fiscal period/);
+  expect((await wipState()).jobs).toHaveLength(0);
+});
+it("restores open WIP, expense cost pools and private requests without losing material or ledger value", async () => {
+  await wipSetup();
+  await opening();
+  const { pool } = await wipExpense();
+  const start = startWip();
+  await wip(start);
+  await wip({
+    action: "allocate",
+    id: start.id,
+    version: 1,
+    date: "2026-12-24",
+    pool_id: pool,
+    minutes: "30",
+  });
+  const backup = (
+    await db.query<{ s: any }>("select public.company_export($1) s", [c])
+  ).rows[0].s;
+  backup.files = [];
+  expect(backup.tables.manufacturing_jobs).toHaveLength(1);
+  const { recoveryTarget } = await import("./recovery-fixture");
+  const { restoreCompany } = await import("../scripts/recovery-core.mjs");
+  const target = await recoveryTarget([admin]);
+  try {
+    const result = await restoreCompany(target, backup);
+    expect(result.stockValue).toBe("86.0000");
+    expect(result.inventoryReconciled).toBe(true);
+    expect(
+      (
+        await target.query<{ s: any }>(
+          "select cane_private.wip_control($1) s",
+          [c],
+        )
+      ).rows[0].s,
+    ).toMatchObject({
+      expected: "7.0000",
+      ledger: "7.0000",
+      difference: "0.0000",
+    });
+  } finally {
+    await target.close();
+  }
+}, 30000);
+it("writes off failed WIP without recreating consumed materials and reverses that write-off back into WIP", async () => {
+  await wipSetup();
+  await opening();
+  const { pool } = await wipExpense();
+  const job = startWip();
+  await wip(job);
+  await wip({
+    action: "allocate",
+    id: job.id,
+    version: 1,
+    date: "2026-12-24",
+    pool_id: pool,
+    minutes: "30",
+  });
+  await wip({
+    action: "scrap",
+    id: job.id,
+    version: 2,
+    date: "2026-12-24",
+    reason: "Synthetic verified spoiled work in progress",
+  });
+  let s = await wipState();
+  expect(s.jobs[0].state).toBe("scrapped");
+  expect(s.control.ledger).toBe("0.0000");
+  const b = await businessParsed();
+  const { summarize } = await import("../src/features/operations/model");
+  expect(summarize(b).stockValue).toBe(860000n);
+  expect(
+    b.operations.events.find((e) => e.kind === "wip_writeoff")?.amount,
+  ).toBe("7.0000");
+  await wip({ action: "reopen", id: job.id, version: 3, date: "2026-12-25" });
+  s = await wipState();
+  expect(s.jobs[0].state).toBe("open");
+  expect(s.control.ledger).toBe("7.0000");
+  expect(
+    (await businessParsed()).operations.lots.filter(
+      (l) => l.item_id === finished,
+    ),
+  ).toHaveLength(0);
+});
+it("reserves only unallocated recorded cost and blocks ledger drift, mapping changes and generic pool bypass", async () => {
+  await wipSetup();
+  await opening();
+  const batch = await make();
+  const expense = randomUUID();
+  await cmd({
+    action: "expense",
+    id: expense,
+    date: "2026-12-24",
+    due_date: "2026-12-31",
+    reference: "SYN-RESERVED-EXP",
+    supplier_id: supplier,
+    expense_account: accounts.expense,
+    amount: "9",
+  });
+  await cmd({
+    action: "cost_allocation",
+    id: randomUUID(),
+    expense_id: expense,
+    batch_id: batch,
+    amount: "2",
+    category: "labour",
+    date: "2026-12-24",
+    reference: "SYN-PRIOR-ALLOC",
+    notes: "Synthetic prior actual allocation",
+  });
+  const pool = randomUUID();
+  await wip({
+    action: "pool",
+    id: pool,
+    expense_id: expense,
+    category: "labour",
+    total_minutes: "70",
+  });
+  expect((await wipState()).pools[0].total_cost).toBe("7.0000");
+  await rejected(
+    () =>
+      cmd({
+        action: "cost_allocation",
+        id: randomUUID(),
+        expense_id: expense,
+        batch_id: batch,
+        amount: "1",
+        category: "labour",
+        date: "2026-12-24",
+        reference: "SYN-POOL-BYPASS",
+      }),
+    /reviewed WIP cost pool/,
+  );
+  await db.exec("savepoint drift");
+  await cashJournal([
+    { account_id: id(113), debit: "0", credit: "1" },
+    { account_id: accounts.cash, debit: "1", credit: "0" },
+  ]);
+  await rejected(() => wip(startWip()), /WIP ledger differs/);
+  await db.exec("rollback to drift;release savepoint drift");
+  const job = startWip();
+  await wip(job);
+  await rejected(
+    () => wip({ action: "configure", id: c, version: 1, wip_account: id(113) }),
+    /mapping freezes/,
+  );
+  await wip({
+    action: "allocate",
+    id: job.id,
+    version: 1,
+    pool_id: pool,
+    minutes: "70",
+    date: "2026-12-24",
+  });
+  expect((await wipState()).control.ledger).toBe("11.0000");
+  await rejected(
+    () =>
+      wip({
+        action: "finish",
+        id: job.id,
+        version: 1,
+        date: "2026-12-24",
+        reference: "SYN-STALE-FINISH",
+        output_quantity: "4",
+        lot: "SYN-STALE",
+        expiry: "2026-12-31",
+      }),
+    /job changed/,
+  );
+  await user(production);
+  await rejected(
+    () => db.query("select * from public.labour_cost_pools"),
+    /permission denied/,
+  );
+  await db.exec("set local role anon");
+  await rejected(() => wipState(), /permission denied/);
+});
