@@ -1,3 +1,4 @@
+import LocationPicker, { locationName } from "./LocationPicker";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NavLink } from "react-router-dom";
 import { Button } from "../../components/ui/button";
@@ -610,7 +611,11 @@ export default function Operations({
                               <br />
                               {data.items.find((i) => i.id === l.item_id)?.name}
                             </td>
-                            <td>{l.received_on}</td>
+                            <td>
+                              {locationName(data.locations, l.location_id)}
+                              <br />
+                              {l.received_on}
+                            </td>
                             <td>
                               {l.expires_on ?? "Not set"}
                               {l.expires_on && l.expires_on < date
@@ -979,6 +984,16 @@ function OperationForm({
         </p>
       )}
       <fieldset disabled={busy}>
+        {["purchase", "opening", "production", "waste"].includes(kind) && (
+          <LocationPicker
+            locations={data.locations}
+            label={
+              kind === "production"
+                ? "Production input and output location"
+                : "Storage location"
+            }
+          />
+        )}
         {posting && (
           <label>
             Date

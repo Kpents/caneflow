@@ -67,7 +67,9 @@ export function reportAt(b: BusinessState, from: string, to: string) {
   const events = b.operations.events
     .filter(
       (e) =>
-        e.date <= to && (!e.reversal_id || reversalDate(e.reversal_id)! > to),
+        e.date <= to &&
+        (!e.reversal_id || reversalDate(e.reversal_id)! > to) &&
+        (!e.transfer_reversed_on || e.transfer_reversed_on > to),
     )
     .map((e) => ({
       ...e,

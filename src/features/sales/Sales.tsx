@@ -1,3 +1,4 @@
+import LocationPicker from "../operations/LocationPicker";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NavLink } from "react-router-dom";
 import { Plus, RefreshCw, Printer, ArrowRight } from "lucide-react";
@@ -326,6 +327,9 @@ export default function Sales({
                     ? { version: action.version }
                     : {}),
                   ...(action.invoiceId ? { invoice_id: action.invoiceId } : {}),
+                  ...(action.kind === "post"
+                    ? { location_id: f.get("location_id") }
+                    : {}),
                   ...(action.kind === "receipt"
                     ? {
                         date: f.get("date"),
@@ -360,6 +364,12 @@ export default function Sales({
                       : "This posts an equal and opposite entry in an open fiscal period. The original record stays in history."}
               </p>
               <fieldset disabled={busy}>
+                {action.kind === "post" && data.inventory_enabled && (
+                  <LocationPicker
+                    locations={data.locations}
+                    label="Sale stock location"
+                  />
+                )}
                 {!["post", "discard"].includes(action.kind) && (
                   <label>
                     Date

@@ -1,3 +1,4 @@
+import LocationPicker from "../operations/LocationPicker";
 import {
   useEffect,
   useRef,
@@ -368,6 +369,10 @@ export default function SalesTools({
                 </p>
               )}
               <form className="planning-editor" onSubmit={checkoutSubmit}>
+                <LocationPicker
+                  locations={data.locations}
+                  label="Checkout stock location"
+                />
                 <fieldset disabled={busy || !data.inventory_enabled}>
                   <div className="ops-form-grid">
                     <label>

@@ -1,3 +1,4 @@
+import { connectLocations } from "../operations/location-api";
 import {
   useEffect,
   useMemo,
@@ -18,6 +19,7 @@ import {
 import { supabase } from "../../lib/supabase";
 import { Logo } from "../../components/Logo";
 import { Button } from "../../components/ui/button";
+const StorageLocations = lazy(() => import("../operations/StorageLocations"));
 const StockCounts = lazy(() => import("../operations/StockCounts"));
 import { connectCounts } from "../operations/count-api";
 const SalesReturns = lazy(() => import("../sales/SalesReturns"));
@@ -270,6 +272,10 @@ function CompanyWorkspace({ session }: { session: Session }) {
     () => (company ? connectEvidence(supabase!, company.id) : undefined),
     [company],
   );
+  const locationConnection = useMemo(
+    () => (company ? connectLocations(supabase!, company.id) : undefined),
+    [company],
+  );
   const countConnection = useMemo(
     () => (company ? connectCounts(supabase!, company.id) : undefined),
     [company],
@@ -301,6 +307,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
         "production",
         "reports",
         "data_setup",
+        "locations",
         "counts",
         "returns",
         "acceptance",
@@ -326,9 +333,10 @@ function CompanyWorkspace({ session }: { session: Session }) {
       : company?.role === "production"
         ? ["inventory", "production", "production_order", "acceptance"]
         : company?.role === "inventory"
-          ? ["inventory", "acceptance", "counts"]
+          ? ["inventory", "acceptance", "counts", "locations"]
           : [];
   const advancedViews = [
+    "locations",
     "counts",
     "returns",
     "acceptance",
@@ -349,6 +357,7 @@ function CompanyWorkspace({ session }: { session: Session }) {
     overview: "Live overview",
     acceptance: "Staff acceptance testing",
     returns: "Sales returns & refunds",
+    locations: "Storage locations & transfers",
     counts: "Stock counts & adjustments",
     data_setup: "Data setup & import",
     pos: "POS checkout",
@@ -465,9 +474,20 @@ function CompanyWorkspace({ session }: { session: Session }) {
             </label>
           )}
           {company &&
-          countConnection &&
-          view === "counts" &&
+          locationConnection &&
+          view === "locations" &&
           (finance || company.role === "inventory") ? (
+            <Suspense fallback={<p role="status">Loading storage…</p>}>
+              <StorageLocations
+                key={company.id + company.role}
+                connection={locationConnection}
+                company={company}
+              />
+            </Suspense>
+          ) : company &&
+            countConnection &&
+            view === "counts" &&
+            (finance || company.role === "inventory") ? (
             <Suspense fallback={<p role="status">Loading stock counts…</p>}>
               <StockCounts
                 key={company.id + company.role}

@@ -138,6 +138,7 @@ export function outstanding(i: Invoice) {
   return units(i.total) - units(i.paid) - units(i.credited ?? "0");
 }
 export interface SalesState {
+  locations?: import("../operations/LocationPicker").StorageLocation[];
   return_sources?: {
     invoice_id: string;
     product_id: string;
@@ -225,7 +226,9 @@ export function parseSales(value: unknown): SalesState {
     if (units(r.refund) > units(r.amount) || units(r.refund) < 0n)
       throw new Error("Invalid refund amount.");
     if (r.cost !== null) units(r.cost);
-    for(const l of r.lines) if(lineTotal(l.price,l.quantity)!==decimal(units(l.amount)))throw new Error("Invalid returned product amount.");
+    for (const l of r.lines)
+      if (lineTotal(l.price, l.quantity) !== decimal(units(l.amount)))
+        throw new Error("Invalid returned product amount.");
     if (
       r.lines.reduce(
         (n, l) => n + units(lineTotal(l.price, l.quantity)),

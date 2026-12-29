@@ -25,6 +25,8 @@ export interface Lot {
   id: string;
   item_id: string;
   event_id: string;
+  location_id?: string | null;
+  source_lot_id?: string | null;
   code: string;
   received_on: string;
   expires_on: string | null;
@@ -63,7 +65,9 @@ export interface Operation {
     }[];
     [key: string]: unknown;
   };
-  journal_id: string;
+  journal_id: string | null;
+  transfer_reversed_on?: string | null;
+  transfer_correction_reason?: string | null;
   reversal_id: string | null;
 }
 export const mappingKinds = {
@@ -77,6 +81,7 @@ export const mappingKinds = {
 } as const;
 export type OpsSettings = Record<keyof typeof mappingKinds, string>;
 export interface OperationsState {
+  locations?: import("./LocationPicker").StorageLocation[];
   suppliers: Supplier[];
   items: StockItem[];
   lots: Lot[];
